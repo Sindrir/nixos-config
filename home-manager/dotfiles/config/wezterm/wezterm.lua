@@ -9,6 +9,9 @@ config.window_background_opacity = 0x8D / 0xFF
 config.wayland_window_background_blur = true
 config.window_decorations = "NONE"
 config.hide_tab_bar_if_only_one_tab = true
+-- COSMIC autotiles but isn't in wezterm's tiling_desktop_environments, so zooming
+-- would resize the window against the tile and leave it unpainted until the next configure
+config.adjust_window_size_when_changing_font_size = false
 config.color_scheme = 'Gruvbox dark, hard (base16)' -- Optional: Change the color scheme
 config.font = wezterm.font("JetBrainsMono Nerd Font", {weight="Regular", stretch="Normal", style="Normal"})
 -- For terminal-browser, which renders via the kitty graphics protocol
