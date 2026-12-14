@@ -92,7 +92,7 @@ in
 
       ## LSP
       typescript-language-server
-      kotlin-language-server
+      kotlin-lsp # JetBrains; packages/kotlin-lsp
       yaml-language-server
       nginx-language-server
       lua-language-server

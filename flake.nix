@@ -50,6 +50,7 @@
         jcode = prev.callPackage ./packages/jcode { };
         orca-ide = prev.callPackage ./packages/orca-ide { };
         mixing-station = prev.callPackage ./packages/mixing-station { };
+        kotlin-lsp = prev.callPackage ./packages/kotlin-lsp { };
       }
       # boost 1.91 + icu 78 need C++17 but these libs' configure forces gnu++11; drop once fixed upstream
       // prev.lib.genAttrs [ "libqxp" "libmspub" ] (n: prev.${n}.overrideAttrs { CXXFLAGS = "-std=gnu++17"; })
