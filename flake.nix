@@ -159,6 +159,7 @@
                   ./packages/link-whisperer/hm-module.nix
                   ./packages/docker-mcp/hm-module.nix
                   ./packages/claude-code/hm-module.nix
+                  ./packages/studioctl/hm-module.nix
                   inputs.sops-nix.homeManagerModules.sops
                 ];
                 users.sindreo = {

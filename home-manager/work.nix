@@ -12,6 +12,9 @@
     };
   };
 
+  # Altinn Studio CLI — pinned in packages/studioctl/default.nix
+  programs.studioctl.enable = true;
+
   # glvnd picks NVIDIA EGL first, but cosmic-comp composites on the Intel iGPU and
   # sometimes fails to import wezterm's buffers ("import for wrong devices"), which freezes it.
   programs.wezterm.package = pkgs.symlinkJoin {
