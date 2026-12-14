@@ -26,6 +26,9 @@ NixOS + home-manager flake for `home-desktop` and `work-laptop`
 - New package: add `my-package = prev.callPackage ./packages/my-package { };`
   to `customPackagesOverlay`, and add its hm-module to every `sharedModules`
   list in `flake.nix`.
+- Work-only tools (e.g. `studioctl`): put the hm-module only in work-laptop's
+  `sharedModules` list, enable it in `work.nix`, and let the module
+  `callPackage` its own package instead of adding it to the overlay.
 - statix W20: don't repeat top-level keys (`home.packages` and `home.file`);
   merge them into `home = { packages = ...; file = ...; }`.
 - Changing a directory symlink to per-file links: remove the old directory
