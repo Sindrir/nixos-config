@@ -320,6 +320,10 @@ in
         user.email = "sindre.ostrem@nb.no";
         core.editor = "hx";
         init.defaultBranch = "main";
+        alias = {
+          release = ''!f() { test -n "$1" && git checkout main && git merge --no-ff --no-edit origin/develop && git tag "$1" && git push && git push origin "$1"; }; f'';
+          unreleased = ''!git checkout -q main && git pull -q && git fetch -q origin develop:develop && printf "Latest tag on main: \033[1;33m%s\033[0m\n" "$(git describe --tags --abbrev=0 origin/main)" && echo "New on develop since main:" && git --no-pager log --color=always --format="%C(auto)%h%d%Creset %s%x1f%b%x1e" origin/main..origin/develop | awk "BEGIN { RS = \"\036\"; FS = \"\037\"; w = 6 } { s = \$1; sub(/^\n/, \"\", s); if (s == \"\") next; t = \$0; ks = \"\"; while (match(t, /TT-[0-9]+/)) { x = substr(t, RSTART, RLENGTH); if (index(\" \" ks \" \", \" \" x \" \") == 0) ks = ks (ks == \"\" ? \"\" : \" \") x; t = substr(t, RSTART + RLENGTH) } b = \$2; sub(/\n+\$/, \"\", b); n++; K[n] = ks; S[n] = s; B[n] = b; if (length(ks) > w) w = length(ks) } END { p = sprintf(\"%\" (w + 6) \"s\", \"\"); for (i = 1; i <= n; i++) { l = sprintf(\"%-\" w \"s  %s\", K[i], S[i]); if (B[i] != \"\") { gsub(/\n/, \"\n\" p, B[i]); l = l \"\n\" p B[i] \"\n\" } gsub(/TT-[0-9]+/, \"\033[1;35m&\033[0m\", l); print l } }"'';
+        };
       };
     };
     delta = {
