@@ -97,6 +97,8 @@ in
       "claude-md-management@claude-plugins-official" = true;
       # Blocks reading .env/application-local.*/keys via Bash, file tools and code execution
       "secret-guard@tekst-claude-plugin" = true;
+      # Tekst team rules: branches, commits, versions, Jira flow, AGENTS.md, ADRs
+      "dev-rules@tekst-claude-plugin" = true;
       # Runs `npx @playwright/mcp@latest`, whose downloaded browsers can't run
       # on NixOS; replaced by the playwright MCP server below. false (not
       # removed) so the settings merge disables it on machines that have it.
