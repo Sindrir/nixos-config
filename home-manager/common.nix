@@ -108,7 +108,16 @@ in
       teams-for-linux
       slack
       vesktop # Discord client with proper wayland support
-      ungoogled-chromium
+      # WebGPU is still behind flags on Linux; needs the Vulkan backend.
+      # Force the iGPU: canvas textures can't be shared from the NVIDIA dGPU
+      # to the compositor on the iGPU (run `nvidia-offload chromium` for dGPU).
+      (ungoogled-chromium.override {
+        commandLineArgs = [
+          "--enable-unsafe-webgpu"
+          "--enable-features=Vulkan"
+          "--use-webgpu-power-preference=force-low-power"
+        ];
+      })
       inkscape
       mongodb-compass
       vlc
