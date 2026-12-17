@@ -8,6 +8,7 @@ import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mainAction, movesFor, s
 import { work as workOf, worktreeFor } from "./herdr-work.js";
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
+import { Switcher } from "./switch.js";
 
 const LIMIT = 50;
 const REFRESH_MS = 120_000;
@@ -58,6 +59,11 @@ export default class Jira extends View {
     if (props()?.part === "mine") {
       this.mine = new Mine();
       this.mine.init(cx);
+      return;
+    }
+    if (props()?.switcher) {
+      this.switcher = new Switcher();
+      this.switcher.init(cx);
       return;
     }
     this.view = VIEWS.find((v) => v.id === props()?.view) ?? VIEWS[0];
@@ -386,6 +392,7 @@ export default class Jira extends View {
 
   render() {
     if (this.mine) return this.mine.render();
+    if (this.switcher) return this.switcher.render();
     const t = theme();
     const work = ({ key }) => { const w = workOf(key); return { space: w.space, agent: w.lead, work: w }; };
     return v_flex().size_full().p(16).gap(10).bg(t.surface).text_size(13)

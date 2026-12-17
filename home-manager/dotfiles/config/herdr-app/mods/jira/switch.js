@@ -1,0 +1,90 @@
+// Ctrl+Shift+J (props.switcher): inbox first, then my issues; type to filter (a TT search when nothing
+// local matches), ↑/↓, Enter = go to the agent or open the issue, Tab = open in the dialog, Esc = close.
+import { div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { closeOverlay, exec, openOverlay, props, run, shared, theme } from "herdr";
+import { INBOX, mainAction, searchJql, statusColor } from "./lib.js";
+import { jira } from "./jira.js";
+import { work } from "./herdr-work.js";
+
+const DIALOG = { mod: "jira", kind: "dialog", width: 1400, height: 0.85 };
+
+export class Switcher {
+  init(cx) {
+    this.at = 0;
+    this.remote = [];
+    this.searches = 0;
+    this.input = InputState.new({ placeholder: "Issue key or words…" });
+    this.input.on("change", (_e, cx) => { this.at = 0; this.search(cx); cx.notify(); });
+    cx.timer.after(50, () => this.input.focus());
+  }
+
+  local() {
+    const inbox = (shared("jira.inbox")?.items ?? []).map((i) => ({ kind: "inbox", key: i.key, text: `${INBOX[i.type]?.icon ?? "•"} ${i.text}` }));
+    const d = shared("jira.mine") ?? {};
+    const issues = [...(d.working ?? []), ...(d.yourMove ?? []), ...(d.stuck ?? []), ...(d.ownerless ?? [])]
+      .map((i) => ({ kind: "issue", key: i.key, text: i.summary, status: i.status }));
+    return [...inbox, ...issues];
+  }
+
+  rows() {
+    const q = this.input.value().trim().toLowerCase();
+    const match = (r) => !q || r.key.toLowerCase().includes(q) || r.text.toLowerCase().includes(q);
+    return [...this.local().filter(match), ...this.remote];
+  }
+
+  // Debounced; only when nothing local matches, so typing a known key costs no Jira call.
+  search(cx) {
+    const q = this.input.value().trim(), n = ++this.searches;
+    this.remote = [];
+    if (q.length < 3 || this.rows().length) return;
+    cx.timer.after(400, (cx) => {
+      if (n !== this.searches) return;
+      cx.spawn(async (cx) => {
+        const found = await jira(exec, (ms) => cx.sleep(ms)).search(searchJql(q), 15).catch(() => []);
+        if (n !== this.searches) return;
+        this.remote = found.map((i) => ({ kind: "remote", key: i.key, text: i.summary, status: i.status }));
+        cx.notify();
+      });
+    });
+  }
+
+  go(row, tab) {
+    closeOverlay(props().overlay);
+    if (!row) return;
+    if (tab) return openOverlay({ ...DIALOG, props: { key: row.key } });
+    if (row.kind === "inbox") return run("jira.inbox"); // the inbox runs the item's action on Enter
+    const w = work(row.key);
+    if (mainAction(w, null) === "go") return run(w.lead.status ? "agent.focus" : "pane.focus", { terminal: w.lead.address });
+    openOverlay({ ...DIALOG, props: { key: row.key } }); // Resume and Start live in the dialog
+  }
+
+  render() {
+    const t = theme(), rows = this.rows();
+    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    return v_flex().id("switcher").size_full().p(12).gap(8).bg(t.popover).text_size(13)
+      .on_key_down((e, cx) => {
+        if (e.key === "down") this.at = Math.min(this.at + 1, rows.length - 1);
+        else if (e.key === "up") this.at = Math.max(this.at - 1, 0);
+        else if (e.key === "enter") this.go(rows[this.at], false);
+        else if (e.key === "tab") this.go(rows[this.at], true);
+        else if (e.key === "escape") closeOverlay(props().overlay);
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(Input.new(this.input).h(32).px(8).items_center().rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
+      .child(v_flex().id("switch-rows").flex_1().min_h(0).overflow_y_scrollbar()
+        .when(rows.length === 0, (el) => el.child(div().p(8).text_color(t.dim).child(this.input.value().trim().length >= 3 ? "Searching TT…" : "Nothing here.")))
+        .children(rows.map((r, n) => {
+          const w = work(r.key);
+          return h_flex().id(`sw-${n}-${r.key}`).flex_none().px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
+            .when(n === this.at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_click(() => this.go(r, false))
+            .child(div().size(7).rounded(4).flex_none().bg(r.status ? statusColor(r.status) : t.dim))
+            .child(div().flex_none().text_color(t.accent).child(r.key))
+            .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.text))
+            .when(Boolean(w.lead?.status), (el) => el.child(div().flex_none().text_size(11).text_color(t[w.lead.status] ?? t.dim)
+              .child(w.lead.status + (w.helpers.length ? ` +${w.helpers.length}` : ""))));
+        })));
+  }
+}
