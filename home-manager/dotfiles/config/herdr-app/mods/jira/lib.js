@@ -500,3 +500,15 @@ export function serial() {
   let last = Promise.resolve();
   return (job) => (last = last.catch(() => {}).then(job));
 }
+
+// Arrow keys, plus Vim's hjkl where no text field takes letters, and ctrl+j/k/n/p where one does.
+const ARROWS = { down: "down", up: "up", left: "left", right: "right" };
+const VIM = { j: "down", k: "up", h: "left", l: "right" };
+const TYPING = { j: "down", k: "up", n: "down", p: "up" };
+export function direction(e, { typing = false } = {}) {
+  const m = e.modifiers ?? {}, bare = !m.control && !m.alt && !m.platform && !m.shift;
+  if (ARROWS[e.key] && bare) return ARROWS[e.key];
+  if (bare && !typing) return VIM[e.key] ?? null;
+  if (typing && m.control && !m.alt && !m.platform) return TYPING[e.key] ?? null;
+  return null;
+}

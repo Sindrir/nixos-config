@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, hc, home, nextCommand, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window, writeTextFile } from "herdr";
-import { INBOX, JQL, agentInbox, pruneInbox, serial, unionInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
+import { INBOX, JQL, agentInbox, direction, pruneInbox, serial, unionInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
 import { work } from "./herdr-work.js";
 
@@ -234,8 +234,9 @@ export class Mine {
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (!box.length && e.key !== "escape") return;
-        if (e.key === "down") this.at = Math.min(this.at + 1, box.length - 1);
-        else if (e.key === "up") this.at = Math.max(this.at - 1, 0);
+        const d = direction(e);
+        if (d === "down") this.at = Math.min(this.at + 1, box.length - 1);
+        else if (d === "up") this.at = Math.max(this.at - 1, 0);
         else if (e.key === "enter") this.act(box[this.at], cx);
         else if (e.key === "delete" || e.key === "backspace" || e.key === "x") { if (box[this.at]) this.saveInbox(dismiss(this.inbox, box[this.at].id), cx); }
         else if (e.key === "escape") this.handle.release();

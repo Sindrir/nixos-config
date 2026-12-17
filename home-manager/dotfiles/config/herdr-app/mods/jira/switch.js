@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { closeOverlay, exec, openOverlay, props, run, shared, theme } from "herdr";
-import { INBOX, mainAction, searchJql, statusColor } from "./lib.js";
+import { INBOX, direction, mainAction, searchJql, statusColor } from "./lib.js";
 import { jira } from "./jira.js";
 import { resume, work, worktreeFor } from "./herdr-work.js";
 
@@ -77,8 +77,9 @@ export class Switcher {
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
     return v_flex().id("switcher").size_full().p(12).gap(8).bg(t.popover).text_size(13)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = Math.min(this.at + 1, rows.length - 1);
-        else if (e.key === "up") this.at = Math.max(this.at - 1, 0);
+        const d = direction(e, { typing: true }); // letters go to the search field
+        if (d === "down") this.at = Math.min(this.at + 1, rows.length - 1);
+        else if (d === "up") this.at = Math.max(this.at - 1, 0);
         else if (e.key === "enter") this.go(rows[this.at], false, cx);
         else if (e.key === "tab") this.go(rows[this.at], true, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
@@ -102,6 +103,6 @@ export class Switcher {
             .child(div().flex_none().text_size(11).text_color(w.lead?.status ? t[w.lead.status] ?? t.dim : t.dim)
               .child(`${n === this.at ? "↵ " : ""}${this.action(r, w)}`))];
         })))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child("↑↓ move · ↵ do it · ⇥ open the issue · esc close"));
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("↑↓ or ctrl+j/k move · ↵ do it · ⇥ open the issue · esc close"));
   }
 }

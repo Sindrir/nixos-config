@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox, cleanupChecks } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox, cleanupChecks, direction } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -385,4 +385,14 @@ test("cleanupChecks lists each safety check with ok and a reason", () => {
   assert.deepEqual(bad.map((c) => c.ok), [false, false]);
   assert.match(bad[0].text, /2 files/);
   assert.match(bad[1].text, /3 unpushed commits/);
+});
+
+test("direction: arrows always, hjkl when not typing, ctrl+j/k/n/p while typing", () => {
+  const key = (k, control = false) => ({ key: k, modifiers: { control, shift: false, alt: false, platform: false, function: false } });
+  assert.deepEqual(["down", "up", "left", "right"].map((k) => direction(key(k))), ["down", "up", "left", "right"]);
+  assert.deepEqual(["j", "k", "h", "l"].map((k) => direction(key(k))), ["down", "up", "left", "right"]);
+  assert.deepEqual(["j", "k", "h", "l"].map((k) => direction(key(k), { typing: true })), [null, null, null, null]);
+  assert.deepEqual(["j", "k", "n", "p"].map((k) => direction(key(k, true), { typing: true })), ["down", "up", "down", "up"]);
+  assert.equal(direction(key("j", true)), null); // ctrl+j outside a text field is left alone
+  assert.equal(direction(key("x")), null);
 });

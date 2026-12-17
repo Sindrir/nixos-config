@@ -4,7 +4,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
-import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
+import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, direction, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
 import { resume as resumeWork, work as workOf, worktreeFor } from "./herdr-work.js";
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
@@ -370,7 +370,7 @@ export default class Jira extends View {
 
   // Keys while a form is open go to the form: Enter submits, Esc closes it, the rest is typing.
   keys(e, cx) {
-    const k = e.key;
+    const k = e.key, d = direction(e);
     if (this.starting) {
       if (k === "enter") this.start(cx);
       else if (k === "escape" && !this.busy) { this.starting = null; this.handle.focus(); }
@@ -379,11 +379,11 @@ export default class Jira extends View {
       if (k === "enter") this.confirmMove(cx);
       else if (k === "escape" && !this.moveBusy) this.moving = null;
       else return;
-    } else if (k === "down" || k === "j") this.step(1, cx);
-    else if (k === "up" || k === "k") this.step(-1, cx);
-    else if (k === "right" || k === "left") {
+    } else if (d === "down") this.step(1, cx);
+    else if (d === "up") this.step(-1, cx);
+    else if (d === "right" || d === "left") {
       const at = VIEWS.indexOf(this.view);
-      this.show(VIEWS[(at + (k === "right" ? 1 : VIEWS.length - 1)) % VIEWS.length], cx);
+      this.show(VIEWS[(at + (d === "right" ? 1 : VIEWS.length - 1)) % VIEWS.length], cx);
     } else if (/^[1-9]$/.test(k) && VIEWS[Number(k) - 1]) this.show(VIEWS[Number(k) - 1], cx);
     else if (k === "enter") this.primaryAction()?.run(cx);
     else if (k === "o" && this.selected) this.browser(this.selected, cx);
@@ -441,7 +441,7 @@ export default class Jira extends View {
     const esc = props()?.overlay ? "esc close" : "esc cancel";
     const hint = this.starting ? `↵ start Claude · ${esc}`
       : this.moving ? `↵ confirm the move · ${esc}`
-      : `↑↓ issue · ←→ or 1–${VIEWS.length} view · ↵ ${this.primaryAction()?.label.toLowerCase() ?? "open"} · o open in Jira · r refresh · esc close`;
+      : `↑↓/jk issue · ←→/hl or 1–${VIEWS.length} view · ↵ ${this.primaryAction()?.label.toLowerCase() ?? "open"} · o open in Jira · r refresh · esc close`;
     return v_flex().id("jira").size_full().p(16).gap(10).bg(t.surface).text_size(13)
       .track_focus(this.handle).on_key_down((e, cx) => this.keys(e, cx))
       .child(h_flex().gap(6).items_center()
