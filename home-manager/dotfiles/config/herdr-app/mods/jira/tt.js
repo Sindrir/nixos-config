@@ -40,9 +40,10 @@ async function writable(key, other) {
 }
 
 // Live terminals with labels and parents: `hc ls` has no labels, so each one is read with `hc get`.
+// null when Herdr can't be asked.
 async function herdrTerms() {
   const ls = await exec("hc", ["ls"]);
-  if (ls.code !== 0) return [];
+  if (ls.code !== 0) return null;
   const live = JSON.parse(ls.stdout).terminals.filter((t) => t.state === "live");
   const got = await Promise.all(live.map((t) => exec("hc", ["get", t.address])));
   return got.filter((r) => r.code === 0).map((r) => ttTerm(JSON.parse(r.stdout)));
@@ -56,7 +57,7 @@ const describe = (key, w) => [
 const commands = {
   async where([key]) {
     key = asKey(key);
-    return describe(key, workFor(key, await herdrTerms(), []));
+    return describe(key, workFor(key, (await herdrTerms()) ?? [], []));
   },
 
   // Run by the SessionStart hook: never fails, prints only when it labelled the terminal.
@@ -66,10 +67,11 @@ const commands = {
       if (!terminal) return "";
       const branch = (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
       const terms = await herdrTerms();
+      if (!terms) return "";
       const plan = linkSessionPlan({ branch, terminal, current: terms.find((t) => t.address === terminal)?.key ?? null });
       if (!plan) return "";
-      await exec("hc", ["label", terminal, `jira.key=${plan.key}`]);
-      const w = workFor(plan.key, await herdrTerms(), []);
+      if ((await exec("hc", ["label", terminal, `jira.key=${plan.key}`])).code !== 0) return "";
+      const w = workFor(plan.key, (await herdrTerms()) ?? [], []);
       return startWorkPlan(w, terminal) === "warn"
         ? `This session is linked to ${plan.key}. ${plan.key} is also being worked on in ${w.lead.address}: tell the user before doing overlapping work.`
         : `This session is linked to ${plan.key} (run \`tt view ${plan.key}\` for the issue).`;
@@ -112,7 +114,7 @@ const commands = {
     const done = [], problems = [];
     // Moving from Klar for utvikling assigns me; Jira rule A then sets me as Ansvarlig utvikler.
     const terminal = process.env.HC_TERMINAL_ID;
-    const work = workFor(key, terminal ? await herdrTerms() : [], []);
+    const work = workFor(key, (terminal ? await herdrTerms() : null) ?? [], []);
     const plan = startWorkPlan(work, terminal ?? null);
     // A helper works under the issue's lead: Jira is already set up.
     if (plan !== "helper") {

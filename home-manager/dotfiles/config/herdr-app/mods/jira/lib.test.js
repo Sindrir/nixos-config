@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -341,5 +341,17 @@ test("cleanupCheck refuses dirty, unpushed and never-pushed worktrees", () => {
   assert.equal(cleanupCheck({ status: "", upstream: "origin/x", ahead: 0 }), null);
   assert.match(cleanupCheck({ status: " M a.kt", upstream: "origin/x", ahead: 0 }), /uncommitted/);
   assert.match(cleanupCheck({ status: "", upstream: "origin/x", ahead: 2 }), /2 unpushed commits/);
-  assert.match(cleanupCheck({ status: "", upstream: "", ahead: 0 }), /never pushed/);
+  assert.match(cleanupCheck({ status: "", upstream: "", ahead: 0 }), /gone from GitHub or never pushed/);
+  assert.match(cleanupCheck({ status: "", upstream: "origin/x", ahead: NaN }), /could not count/i);
+});
+
+test("serial runs async jobs one after another, in call order", async () => {
+  const run = serial(), done = [];
+  const slow = run(() => new Promise((r) => setTimeout(() => { done.push("first"); r(); }, 20)));
+  const fast = run(async () => { done.push("second"); });
+  await Promise.all([slow, fast]);
+  assert.deepEqual(done, ["first", "second"]);
+  await run(async () => { throw new Error("x"); }).catch(() => {});
+  await run(async () => { done.push("after error"); });
+  assert.equal(done.at(-1), "after error");
 });

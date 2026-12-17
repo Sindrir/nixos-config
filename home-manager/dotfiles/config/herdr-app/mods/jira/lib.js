@@ -462,7 +462,15 @@ export const mainAction = (work, worktree) => (work.lead ? "go" : work.space || 
 
 export function cleanupCheck({ status, upstream, ahead }) {
   if (status.trim()) return "It has uncommitted changes.";
-  if (!upstream) return "Its branch was never pushed.";
+  // Squash merges leave no remote copy of the branch's commits, so a deleted upstream can't be proven safe.
+  if (!upstream) return "Its branch is gone from GitHub or never pushed. If the PR is merged, remove the worktree by hand.";
+  if (!Number.isInteger(ahead)) return "Could not count unpushed commits.";
   if (ahead > 0) return `It has ${ahead} unpushed commits.`;
   return null;
+}
+
+// Runs async jobs one at a time in call order; a failed job doesn't stop the next.
+export function serial() {
+  let last = Promise.resolve();
+  return (job) => (last = last.catch(() => {}).then(job));
 }

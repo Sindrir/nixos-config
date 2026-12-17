@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, hc, home, nextCommand, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window, writeTextFile } from "herdr";
-import { INBOX, JQL, agentInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
+import { INBOX, JQL, agentInbox, serial, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
 import { cleanupProblem, work } from "./herdr-work.js";
 
@@ -19,6 +19,7 @@ export class Mine {
     this.polling = false;
     this.adopting = new Set();
     this.inbox = shared("jira.inbox") ?? { items: [], dismissed: [] };
+    this.write = serial();
     this.at = 0;
     this.handle = cx.focus_handle();
     if (checking()) return;
@@ -92,13 +93,11 @@ export class Mine {
     this.inbox = next;
     this.at = Math.min(this.at, Math.max(0, next.items.length - 1));
     setShared("jira.inbox", next);
-    cx.spawn(async () => {
+    // One write at a time, each with the inbox as it is then, so an older state never lands last.
+    cx.spawn(() => this.write(async () => {
       await exec("mkdir", ["-p", STATE_DIR]);
-      // Only this mod writes the file; a stale snapshot just means retry with the fresh one.
-      for (let i = 0; i < 2; i++) {
-        try { await writeTextFile(INBOX_FILE, JSON.stringify(next), await readTextFile(INBOX_FILE)); return; } catch { /* retry once */ }
-      }
-    });
+      await writeTextFile(INBOX_FILE, JSON.stringify(this.inbox), await readTextFile(INBOX_FILE));
+    }).catch((e) => notify({ title: "Could not save the Jira inbox", body: message(e), level: "error" })));
     cx.notify();
   }
 

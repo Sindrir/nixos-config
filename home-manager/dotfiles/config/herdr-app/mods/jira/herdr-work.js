@@ -31,7 +31,8 @@ export async function cleanupProblem(folder) {
   try {
     const [status, upstream] = await Promise.all([git(folder, ["status", "--porcelain"]), git(folder, ["rev-parse", "--abbrev-ref", "@{u}"])]);
     if (status.code !== 0) return status.stderr || "git status failed.";
-    const ahead = upstream.code === 0 ? Number((await git(folder, ["rev-list", "--count", "@{u}..HEAD"])).stdout.trim()) : 0;
+    const count = upstream.code === 0 ? await git(folder, ["rev-list", "--count", "@{u}..HEAD"]) : null;
+    const ahead = !count ? 0 : count.code === 0 && count.stdout.trim() ? Number(count.stdout.trim()) : NaN;
     return cleanupCheck({ status: status.stdout, upstream: upstream.code === 0 ? upstream.stdout.trim() : "", ahead });
   } catch (e) { return String(e?.message ?? e); }
 }
