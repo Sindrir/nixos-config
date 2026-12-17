@@ -318,6 +318,9 @@ export function pollEvents(prev, next, me) {
   return events;
 }
 
+// tt's log lines not yet shown. A shorter log was trimmed or edited: show nothing rather than all of it again.
+export const newLogLines = (seen, lines) => (seen <= lines.length ? lines.slice(seen) : []);
+
 // blockedBy: { [myKey]: openBlockerKeys[] }. An event once the last open blocker is resolved.
 export function unblock(blockedBy, resolved) {
   const events = [], next = {};

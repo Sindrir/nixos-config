@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -216,4 +216,10 @@ test("an issue is unblocked when its last open blocker is resolved", () => {
   const { events, blockedBy } = unblock({ "TT-1": ["TT-9"], "TT-2": ["TT-9", "TT-8"] }, new Set(["TT-9"]));
   assert.deepEqual(events, [{ key: "TT-1", kind: "unblocked", text: "TT-1 is no longer blocked" }]);
   assert.deepEqual(blockedBy, { "TT-2": ["TT-8"] });
+});
+
+test("a shrunk log gives no toasts instead of all of them again", () => {
+  assert.deepEqual(newLogLines(1, ["a", "b"]), ["b"]);
+  assert.deepEqual(newLogLines(2, ["a", "b"]), []);
+  assert.deepEqual(newLogLines(5, ["a", "b"]), []);
 });
