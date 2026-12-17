@@ -1,14 +1,18 @@
 // Jira issues through Atlassian's CLI (acli), which holds the login. Starting an
 // issue makes a worktree from develop and a space with Claude Code on it.
+// props.part "mine" is the sidebar section (mine.js); props.key / props.view open the dialog there.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { agents, appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, spaces, theme, window } from "herdr";
-import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, failure, isPullRequest, mentions, movesFor, parseDetail, parseIssues, prComment, statusColor, taskFor } from "./lib.js";
+import { agents, appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
+import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mentions, movesFor, statusColor, taskFor } from "./lib.js";
+import { jira } from "./jira.js";
+import { Mine } from "./mine.js";
 
 const LIMIT = 50;
 const REFRESH_MS = 120_000;
 
 const message = (error) => String(error?.message ?? error);
+const api = (cx) => jira(exec, (ms) => cx.sleep(ms));
 
 async function git(cwd, args, timeout) {
   const r = await exec("git", args, { cwd, timeout });
@@ -48,49 +52,28 @@ async function addWorktree(repo, branch) {
   return path;
 }
 
-async function acli(args) {
-  const error = failure(await exec("acli", args));
-  if (error) throw new Error(error);
-}
-
-async function fetchDetail(key) {
-  return parseDetail(await exec("acli", ["jira", "workitem", "view", key,
-    "--fields", "issuetype,priority,status,summary,description,comment,assignee,updated", "--json"]));
-}
-
-// Throws if the issue did not move. Returns what failed after it moved.
-async function moveIssue({ key, status }, move, { pr, assignMe }) {
-  const now = (await fetchDetail(key)).status;
-  if (now !== status) throw new Error(`${key} is already in ${now}, so nothing was changed.`);
-  await acli(["jira", "workitem", "transition", "--key", key, "--status", move.to, "--yes"]);
-  const after = (await fetchDetail(key)).status;
-  if (after !== move.to) throw new Error(`Jira left ${key} in ${after}.`);
-  const problems = [];
-  const step = async (what, args) => {
-    try { await acli(["jira", "workitem", ...args]); } catch (e) { problems.push(`Moved to ${move.to}, but could not ${what}: ${message(e)}`); }
-  };
-  if (move.pr) await step("comment the PR link", ["comment", "create", "--key", key, "--body", prComment(pr)]);
-  if (move.assign === "nobody") await step("remove the assignee", ["assign", "--key", key, "--remove-assignee", "--yes"]);
-  if (move.assign === "me" || (move.assign === "choose" && assignMe)) await step("assign it to you", ["assign", "--key", key, "--assignee", "@me", "--yes"]);
-  return problems;
-}
-
 export default class Jira extends View {
   init(_props, cx) {
-    this.view = VIEWS[0];
+    if (props()?.part === "mine") {
+      this.mine = new Mine();
+      this.mine.init(cx);
+      return;
+    }
+    this.view = VIEWS.find((v) => v.id === props()?.view) ?? VIEWS[0];
     this.issues = null; // null: loading
     this.error = "";
     this.selected = null; // the issue shown on the right
     this.detail = null; // null: loading
+    this.context = null;
     this.detailError = "";
     this.moving = null; // { issue, move } while a status change waits for confirmation
     this.moveBusy = false;
-    this.pr = InputState.new({ value: "", placeholder: "https://github.com/<owner>/<repo>/pull/<number>" });
     this.repos = [];
     this.starting = null; // the issue whose start form is open
     this.busy = false;
     this.branch = InputState.new({ value: "", placeholder: "branch name" });
     if (checking()) return;
+    if (props()?.key) this.select({ key: props().key, summary: "", status: "", type: "", priority: "" }, cx);
     this.load(cx);
     cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) this.load(cx); });
   }
@@ -100,8 +83,7 @@ export default class Jira extends View {
     cx.spawn(async (cx) => {
       let issues = [], error = "";
       try {
-        issues = byStatus(parseIssues(await exec("acli", ["jira", "workitem", "search", "--jql", view.jql,
-          "--fields", "issuetype,key,priority,status,summary", "--limit", String(LIMIT), "--json"])));
+        issues = byStatus(await api(cx).search(view.jql, LIMIT));
       } catch (e) { error = message(e); }
       if (view !== this.view) return; // another view was picked meanwhile
       // A failed refresh keeps the issues already shown.
@@ -116,9 +98,12 @@ export default class Jira extends View {
   select(issue, cx) {
     this.selected = issue;
     this.detail = null;
+    this.context = null;
     this.detailError = "";
     if (!this.busy) this.starting = null;
     if (!this.moveBusy) this.moving = null;
+    const unseen = shared("jira.unseen") ?? [];
+    if (unseen.includes(issue.key)) setShared("jira.unseen", unseen.filter((key) => key !== issue.key));
     this.loadDetail(cx);
     cx.notify();
   }
@@ -128,11 +113,17 @@ export default class Jira extends View {
     cx.spawn(async (cx) => {
       let detail = null, error = "";
       try {
-        detail = await fetchDetail(key);
+        detail = await api(cx).view(key);
       } catch (e) { error = message(e); }
       if (key !== this.selected?.key) return; // another issue was picked meanwhile
       this.detail = detail ?? this.detail;
       this.detailError = error;
+      cx.notify();
+      if (!detail) return;
+      // The context takes several seconds (parent, siblings, count): show the issue first.
+      const context = await api(cx).context(detail).catch(() => null);
+      if (key !== this.selected?.key) return;
+      this.context = context ?? this.context;
       cx.notify();
     });
   }
@@ -193,7 +184,7 @@ export default class Jira extends View {
         localStorage.setItem("repo", repo);
         run("space.new", { folder, machine: "", tab: issue.key, argv: ["claude"], task: taskFor(issue) });
         this.starting = null;
-        if (move) await this.moveToInProgress(issue);
+        if (move) await this.moveToInProgress(issue, cx);
         if (props()?.overlay) closeOverlay(props().overlay);
         else this.load(cx);
       } catch (e) { this.startError = message(e); }
@@ -203,8 +194,8 @@ export default class Jira extends View {
   }
 
   // The agent is already running, so a failure here is a toast, not a failed start.
-  async moveToInProgress(issue) {
-    try { this.warn(issue, await moveIssue(issue, { to: IN_PROGRESS, assign: "me" }, {})); }
+  async moveToInProgress(issue, cx) {
+    try { this.warn(issue, await api(cx).move(issue, { to: IN_PROGRESS, assign: "me" })); }
     catch (e) { this.warn(issue, [message(e)]); }
   }
 
@@ -215,33 +206,18 @@ export default class Jira extends View {
   openMove(issue, move, cx) {
     this.moving = { issue, move };
     this.moveError = "";
-    this.assignMe = true;
-    this.pr.set_value("");
     cx.notify();
-    if (!move.pr) return;
-    const { moving } = this;
-    cx.spawn(async (cx) => {
-      const r = await exec("gh", ["search", "prs", issue.key, "--match", "title", "--author", "@me", "--state", "open", "--json", "url", "--limit", "1"]).catch(() => null);
-      const url = r?.code === 0 && JSON.parse(r.stdout)[0]?.url;
-      if (url && this.moving === moving && !this.pr.value()) this.pr.set_value(url);
-      cx.notify();
-    });
   }
 
   confirmMove(cx) {
     if (this.moveBusy) return;
-    const { issue, move } = this.moving, pr = this.pr.value().trim();
-    if (move.pr && !isPullRequest(pr)) {
-      this.moveError = "Paste the link to the pull request: https://github.com/<owner>/<repo>/pull/<number>";
-      cx.notify();
-      return;
-    }
+    const { issue, move } = this.moving;
     this.moveBusy = true;
     this.moveError = "";
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        this.warn(issue, await moveIssue(issue, move, { pr, assignMe: this.assignMe }));
+        this.warn(issue, await api(cx).move(issue, move));
         this.moving = null;
       } catch (e) { this.moveError = message(e); }
       this.moveBusy = false;
@@ -251,8 +227,8 @@ export default class Jira extends View {
   }
 
   browser({ key }, cx) {
-    cx.spawn(async () => {
-      try { await acli(["jira", "workitem", "view", key, "--web"]); }
+    cx.spawn(async (cx) => {
+      try { await api(cx).web(key); }
       catch (e) { notify({ title: `Could not open ${key}`, body: message(e), level: "error" }); }
     });
   }
@@ -295,12 +271,6 @@ export default class Jira extends View {
       .when(Boolean(move.note), (el) => el.child(div().text_color(t.muted).child(move.note)))
       .when(move.assign === "me", (el) => el.child(line("Assign it to me")))
       .when(move.assign === "nobody", (el) => el.child(line("Remove the assignee")))
-      .when(move.assign === "choose", (el) => el.child(h_flex().child(this.button("assign-me",
-        `${this.assignMe ? "☑" : "☐"} I'm the developer: assign it to me`,
-        (_e, cx) => { this.assignMe = !this.assignMe; cx.notify(); }, { selected: this.assignMe }))))
-      .when(Boolean(move.pr), (el) => el.child(line("Comment with a link to the pull request:"))
-        .child(Input.new(this.pr).h(30).px(8).items_center().rounded(6).border(1)
-          .border_color(t.input).bg(t.background).text_color(t.foreground)))
       .when(Boolean(this.moveError), (el) => el.child(div().text_color(t.blocked).child(this.moveError)))
       .child(h_flex().gap(6)
         .child(this.button("move-go", this.moveBusy ? "Moving…" : `Move to ${move.to}`, (_e, cx) => this.confirmMove(cx), { primary: !this.moveBusy }))
@@ -312,8 +282,34 @@ export default class Jira extends View {
       .text_size(12).font_weight(700).child(status || "No status");
   }
 
+  renderContext(c) {
+    const t = theme();
+    const row = (section, i, prefix = "") => h_flex().id(`context-${section}-${i.key}`).gap(6).px(4).py(2).items_center().rounded(4)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { if (!i.self) this.select(i, cx); })
+      .child(div().size(7).rounded(4).flex_none().bg(statusColor(i.status)))
+      .child(div().flex_none().text_color(i.self ? t.foreground : t.accent).font_weight(i.self ? 700 : 400).child(i.key))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${prefix}${i.summary}`))
+      .when(Boolean(i.blocking), (el) => el.child(div().flex_none().child("🔒")));
+    const group = (title, section, issues, more = 0, prefix) => (issues.length ? [
+      div().pt(4).text_size(11).text_color(t.dim).child(title),
+      ...issues.map((i) => row(section, i, prefix?.(i))),
+      ...(more ? [div().px(4).text_size(11).text_color(t.dim).child(`+${more} more`)] : []),
+    ] : []);
+    const items = [
+      ...group("Epic", "epic", c.epic ? [c.epic] : []),
+      ...group("Parent", "parent", c.parent ? [c.parent] : []),
+      ...group("Siblings", "sibling", c.siblings, c.more),
+      ...group("Children", "child", c.children, c.moreChildren),
+      ...group("Subtasks", "subtask", c.subtasks),
+      ...group("Links", "link", c.links, 0, (l) => `${l.label}: `),
+    ];
+    return items.length ? v_flex().flex_none().gap(2).p(8).rounded(6).bg(t.raised).children(items) : div();
+  }
+
   renderIssue(issue, { agent }) {
     const t = theme();
+    const unseen = (shared("jira.unseen") ?? []).includes(issue.key);
     return v_flex().id(`issue-${issue.key}`).flex_none().gap(4).px(8).py(8).rounded(6).cursor_pointer()
       .border_b(1).border_color(t.border)
       .when(this.selected?.key === issue.key, (el) => el.bg(t.selected))
@@ -322,6 +318,7 @@ export default class Jira extends View {
       .child(h_flex().gap(8).items_center()
         .child(this.badge(issue.status))
         .child(div().text_color(t.accent).child(issue.key))
+        .when(unseen, (el) => el.child(div().text_color(t.accent).child("●")))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
           .child([issue.type, issue.priority].filter(Boolean).join(" · ")))
         .when(Boolean(agent), (el) => el.child(div().text_color(t[agent.status] ?? t.unknown).child(`agent ${agent.status}`))))
@@ -336,6 +333,7 @@ export default class Jira extends View {
       if (props()?.overlay) closeOverlay(props().overlay);
     };
     const text = (id, markdown) => TextView.markdown(id, markdown).raw_html(false).selectable(true);
+    const moves = movesFor(issue);
     return v_flex().id(`detail-${issue.key}`).size_full().gap(12).pl(16).pr(12).overflow_y_scrollbar()
       .child(h_flex().gap(8).items_center()
         .child(this.badge(issue.status))
@@ -346,13 +344,18 @@ export default class Jira extends View {
           : this.button("start", "Start", (_e, cx) => { if (!this.busy) this.open(issue, cx); }, { primary: true })))
       .child(div().text_size(18).font_weight(700).text_color(t.foreground).child(`${issue.key}  ${issue.summary}`))
       .child(div().text_color(t.muted).child([issue.type, issue.priority,
-        detail && (detail.assignee || "Unassigned"), detail && `updated ${detail.updated}`].filter(Boolean).join(" · ")))
-      .when(Boolean(detail) && movesFor(issue).length > 0 && this.moving?.issue.key !== issue.key, (el) => el.child(h_flex().gap(6).items_center()
+        detail && (detail.assignee || "Unassigned"), detail && (detail.owners.length ? `Ansvarlig: ${detail.owners.join(", ")}` : "No owner"),
+        detail && `updated ${detail.updated}`].filter(Boolean).join(" · ")))
+      .when(Boolean(detail) && moves.length > 0 && this.moving?.issue.key !== issue.key, (el) => el.child(h_flex().gap(6).flex_wrap().items_center()
         .child(div().text_color(t.muted).child("Move to"))
-        .children(movesFor(issue).map((move) => this.button(`move-${move.to}`, `${move.back ? "←" : "→"} ${move.to}`,
-          (_e, cx) => { if (!this.moveBusy) this.openMove(issue, move, cx); })))))
+        // Automated steps are shown, not offered: Jira makes them.
+        .children(moves.map((move) => (move.auto
+          ? div().text_color(t.dim).child(`${move.to} ${move.auto}`)
+          : this.button(`move-${move.to}`, `${move.back ? "←" : "→"} ${move.to}`,
+            (_e, cx) => { if (!this.moveBusy) this.openMove(issue, move, cx); }))))))
       .when(this.moving?.issue.key === issue.key, (el) => el.child(this.renderMove(this.moving)))
       .when(this.starting?.key === issue.key, (el) => el.child(this.renderStart(issue)))
+      .when(Boolean(this.context), (el) => el.child(this.renderContext(this.context)))
       .when(Boolean(this.detailError), (el) => el.child(div().text_color(t.blocked).child(this.detailError)))
       .when(!detail && !this.detailError, (el) => el.child(div().text_color(t.muted).child("Loading…")))
       .when(Boolean(detail), (el) => el
@@ -367,6 +370,7 @@ export default class Jira extends View {
   }
 
   render() {
+    if (this.mine) return this.mine.render();
     const t = theme();
     const spaceList = spaces(), agentList = agents();
     const work = ({ key }) => {

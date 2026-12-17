@@ -31,7 +31,7 @@ export function jira(exec, sleep) {
     },
 
     async context(detail) {
-      const below = async (key) => [await search(`parent = ${key} ORDER BY rank`, SIBLINGS), await count(`parent = ${key}`)];
+      const below = (key) => Promise.all([search(`parent = ${key} ORDER BY rank`, SIBLINGS), count(`parent = ${key}`)]);
       if (detail.type === "Epic") {
         const [children, childTotal] = await below(detail.key);
         return contextOf(detail, { children, childTotal });
