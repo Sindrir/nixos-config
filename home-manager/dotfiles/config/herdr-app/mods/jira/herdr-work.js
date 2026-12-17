@@ -37,9 +37,9 @@ export async function cleanupProblem(folder) {
   } catch (e) { return String(e?.message ?? e); }
 }
 
-// claude --continue picks up the worktree's last conversation: in the issue's space if there is one.
+// claude --continue picks up the worktree's last conversation; with none it exits 1, so start a fresh one.
 export function resume(key, space, worktree) {
-  const argv = ["claude", "--continue"];
+  const argv = ["sh", "-c", "claude --continue || exec claude"];
   if (space) { run("space.select", { id: space.id }); run("tab.new", { space: space.id, folder: space.folder, argv, name: key }); }
   else run("space.new", { folder: worktree, tab: key, argv });
 }
