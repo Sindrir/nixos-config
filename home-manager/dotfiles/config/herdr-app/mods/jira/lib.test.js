@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -226,4 +226,51 @@ test("a rotated log shows only the lines written since", () => {
   assert.deepEqual(newLogLines(1, ["a", "b"]), ["b"]);
   assert.deepEqual(newLogLines(2, ["a", "b"]), []);
   assert.deepEqual(newLogLines(5, ["c"]), ["c"]);
+});
+
+const term = (address, o = {}) => ({ address, parent: null, key: null, created: 1, status: null, space: null, ...o });
+
+test("workFor: lead, unlabelled helper, other lead", () => {
+  const terms = [
+    term("t1", { key: "TT-1", created: 1, status: "working", space: "s1" }),
+    term("t2", { parent: "t1" }),
+    term("t3", { parent: "t2", key: "TT-1", status: "idle" }),
+    term("t9", { key: "TT-1", created: 5, status: "idle", space: "s2" }),
+    term("t5", { key: "TT-2" }),
+  ];
+  const w = workFor("TT-1", terms, [{ id: "s1", name: "tt-1-pdf", branch: "feat/pdf-TT-1" }]);
+  assert.equal(w.lead.address, "t1");
+  assert.deepEqual(w.helpers.map((t) => t.address), ["t2", "t3"]);
+  assert.deepEqual(w.otherLeads.map((t) => t.address), ["t9"]);
+  assert.equal(w.space.id, "s1");
+});
+
+test("workFor: oldest labelled terminal leads when the lead is gone", () => {
+  const w = workFor("TT-1", [term("t3", { key: "TT-1", created: 9 }), term("t2", { key: "TT-1", created: 4 })], []);
+  assert.equal(w.lead.address, "t2");
+});
+
+test("workFor: falls back to an agent in a space whose branch or name has the key", () => {
+  const terms = [term("t4", { status: "done", space: "s1" }), term("t6", { space: "s1" })];
+  const w = workFor("TT-7", terms, [{ id: "s1", name: "x", branch: "fix/a-tt-7" }]);
+  assert.equal(w.lead.address, "t4");
+  assert.equal(w.space.id, "s1");
+  assert.equal(workFor("TT-8", terms, []).lead, null);
+  assert.equal(workFor("TT-8", [], [{ id: "s2", name: "TT-8 work", branch: null }]).space.id, "s2");
+});
+
+test("startWorkPlan: helper inside the tree, warn beside another lead", () => {
+  const terms = [term("t1", { key: "TT-1" }), term("t2", { parent: "t1" })];
+  const w = workFor("TT-1", terms, []);
+  assert.equal(startWorkPlan(w, "t1"), "start");
+  assert.equal(startWorkPlan(w, "t2"), "helper");
+  assert.equal(startWorkPlan(w, "t7"), "warn");
+  assert.equal(startWorkPlan(workFor("TT-1", [], []), "t7"), "start");
+  assert.equal(startWorkPlan(workFor("TT-1", [], []), null), "start");
+});
+
+test("ttTerm reads hc get output", () => {
+  const t = ttTerm({ address: "t6", parent: "t2", created_ms: 7, labels: { "jira.key": "TT-1", "herdr.space": "s1" }, status: { state: "working" } });
+  assert.deepEqual(t, { address: "t6", parent: "t2", key: "TT-1", created: 7, status: "working", space: "s1" });
+  assert.equal(ttTerm({ address: "t1" }).key, null);
 });
