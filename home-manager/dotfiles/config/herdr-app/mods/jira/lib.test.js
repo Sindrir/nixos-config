@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, isPullRequest, prComment } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -80,9 +80,74 @@ test("moves follow the team's Jira flow, one step at a time", () => {
   assert.deepEqual(movesFor({ type: "Undersøk", status: "Under utvikling" }), []);
 });
 
-test("only a pull request link is commented", () => {
-  const url = "https://github.com/example/repo/pull/12";
-  assert.ok(isPullRequest(url));
-  for (const bad of ["", "https://github.com/example/repo", `${url} x`, "https://example.org/a/b/pull/1"]) assert.ok(!isPullRequest(bad));
-  assert.equal(toMarkdown(JSON.parse(prComment(url))), `PR: ${url}`);
+test("automated moves are marked and refused; manual ones are found", () => {
+  const review = movesFor({ type: "Bug", status: "Under utvikling" }).find((m) => m.to === "Kodegjennomgang");
+  assert.match(review.auto, /PR is opened/);
+  assert.throws(() => findMove({ key: "TT-1", type: "Bug", status: "Under utvikling" }, "kodegjennomgang"), /TT-1: Kodegjennomgang happens when the PR is opened/);
+  assert.throws(() => findMove({ key: "TT-1", type: "Bug", status: "QA" }, "Ferdig"), /can't go from QA to Ferdig\. Possible: Klar for produksjon, Klar for utvikling/);
+  assert.deepEqual(findMove({ key: "TT-1", type: "Teknisk", status: "QA" }, "klar for produksjon"), { to: "Klar for produksjon" });
+  assert.throws(() => findMove({ key: "TT-1", type: "Undersøk", status: "QA" }, "Ferdig"), /none \(move it in Jira\)/);
+});
+
+test("a blocker is resolved once merged", () => {
+  for (const status of ["Klar for stage-miljø", "QA", "Klar for produksjon"]) assert.ok(resolvesBlock({ status, statusCategory: "indeterminate" }));
+  assert.ok(resolvesBlock({ status: "Ferdig", statusCategory: "done" }));
+  assert.ok(!resolvesBlock({ status: "Kodegjennomgang", statusCategory: "indeterminate" }));
+  assert.ok(!resolvesBlock({ status: "I gang", statusCategory: "indeterminate" }));
+});
+
+test("ownership is mine, unowned or someone else's", () => {
+  assert.equal(ownership({ assignee: "", owners: [] }, true), "mine");
+  assert.equal(ownership({ assignee: "", owners: [] }, false), "unowned");
+  assert.equal(ownership({ assignee: "Test Person", owners: [] }, false), "other");
+  assert.equal(ownership({ assignee: "", owners: ["Test Person"] }, false), "other");
+});
+
+test("keys are found in branches of any project and validated", () => {
+  assert.equal(keyIn("feat/x-TT-12"), "TT-12");
+  assert.equal(keyIn("fix/thing-TTKV-16"), "TTKV-16");
+  assert.equal(keyIn("main"), null);
+  assert.equal(keyIn(undefined), null);
+  assert.equal(asKey("ttkv-16"), "TTKV-16");
+  assert.throws(() => asKey("TT-"), /not a Jira key/);
+  assert.throws(() => asKey(undefined), /not a Jira key/);
+});
+
+test("--other only counts as the first argument", () => {
+  assert.deepEqual(parseArgs(["--other", "comment", "TT-1", "hi"]), { other: true, command: "comment", args: ["TT-1", "hi"], flags: {} });
+  assert.throws(() => parseArgs(["comment", "--other", "TT-1", "hi"]), /--other must come first/);
+  assert.deepEqual(parseArgs(["create", "--type", "Bug", "--summary", "S"]), { other: false, command: "create", args: [], flags: { type: "Bug", summary: "S" } });
+  assert.throws(() => parseArgs(["create", "--type"]), /--type needs a value/);
+  assert.equal(parseArgs([]).command, "help");
+});
+
+test("links point the right way", () => {
+  assert.deepEqual(linkArgs("blocks", "TT-1", "TT-2"), ["TT-1", "TT-2", "Blocks"]);
+  assert.deepEqual(linkArgs("blocked-by", "TT-1", "TT-2"), ["TT-2", "TT-1", "Blocks"]);
+  assert.deepEqual(linkArgs("relates", "TT-1", "TT-2"), ["TT-1", "TT-2", "Relates"]);
+  assert.deepEqual(linkArgs("duplicates", "TT-1", "TT-2"), ["TT-1", "TT-2", "Duplicate"]);
+  assert.throws(() => linkArgs("fixes", "TT-1", "TT-2"), /one of: blocks, blocked-by, relates, duplicates/);
+});
+
+test("search takes words or JQL", () => {
+  assert.equal(searchJql('pdf "validering"'), 'project = TT AND text ~ "pdf \\"validering\\"" ORDER BY updated DESC');
+  assert.equal(searchJql("status = QA"), "status = QA");
+});
+
+test("no key list means no query", () => {
+  assert.equal(JQL.changed([]), null);
+  assert.equal(JQL.resolved([]), null);
+  assert.equal(JQL.changed(["TT-1", "TT-2"]), "key IN (TT-1, TT-2) AND updated >= -5m");
+  assert.match(JQL.mine, /^\(assignee = currentUser\(\) OR "Ansvarlig utvikler" = currentUser\(\)\) AND statusCategory != Done/);
+  assert.deepEqual(VIEWS.map((v) => v.id), ["mine", "ready", "review", "ownerless", "release"]);
+});
+
+test("my issues fall into groups, stuck and blocked ones apart", () => {
+  const i = (key, status) => ({ key, status });
+  const mine = [i("TT-1", "Under utvikling"), i("TT-2", "Kodegjennomgang"), i("TT-3", "QA"), i("TT-4", "Klar for stage-miljø"), i("TT-5", "Under utvikling"), i("TT-6", "Klar for utvikling")];
+  const g = groupMine(mine, { stuck: [i("TT-2", "Kodegjennomgang")], blocked: new Set(["TT-5"]) });
+  assert.deepEqual(g.working.map((x) => x.key), ["TT-1", "TT-6"]);
+  assert.deepEqual(g.yourMove.map((x) => x.key), ["TT-3"]);
+  assert.deepEqual(g.stuck.map((x) => x.key), ["TT-2", "TT-5"]);
+  assert.equal(g.stage, 1);
 });
