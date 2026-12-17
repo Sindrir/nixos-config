@@ -51,7 +51,8 @@ export function jira(exec, sleep) {
 
     transition: (key, status) => workitem("transition", "--key", key, "--status", status, "--yes"),
     comment: (key, body) => workitem("comment", "create", "--key", key, "--body", body),
-    link: (outward, inward, type) => workitem("link", "create", "--out", outward, "--in", inward, "--type", type, "--yes"),
+    // acli's --out takes the inward side ("is blocked by"), so the flags look swapped.
+    link: (outward, inward, type) => workitem("link", "create", "--out", inward, "--in", outward, "--type", type, "--yes"),
     web: (key) => workitem("view", key, "--web"),
 
     async create({ type, summary, parent }) {

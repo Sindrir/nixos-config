@@ -53,3 +53,9 @@ test("count reads acli's summary line and create returns the key", async () => {
   assert.equal(await api.count("project = TT"), 168);
   assert.equal(await api.create({ type: "Bug", summary: "S" }), "TT-77");
 });
+
+test("link: acli's --out is the issue on the inward side (verified on TT-2784/2785)", async () => {
+  const { api, calls } = fake([]);
+  await api.link("TT-1", "TT-2", "Blocks"); // TT-1 blocks TT-2
+  assert.match(calls[0], /--out TT-2 --in TT-1 --type Blocks/);
+});
