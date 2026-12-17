@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, hc, home, nextCommand, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window, writeTextFile } from "herdr";
 import { INBOX, JQL, agentInbox, pruneInbox, serial, unionInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
-import { cleanupProblem, work } from "./herdr-work.js";
+import { work } from "./herdr-work.js";
 
 const POLL_MS = 120_000;
 const DIALOG = { mod: "jira", kind: "dialog", width: 1400, height: 0.85 };
@@ -31,7 +31,7 @@ export class Mine {
       for (;;) {
         const command = await nextCommand();
         if (command === "inbox" || command === "focus") { this.at = 0; this.handle.focus(); }
-        if (command === "switch") openOverlay({ mod: "jira", kind: "popup", at: "top", offset: 40, width: 680, height: 0.7, props: { switcher: true } });
+        if (command === "switch") openOverlay({ mod: "jira", kind: "dialog", width: 720, height: 0.6, props: { switcher: true } });
         cx.notify();
       }
     });
@@ -83,7 +83,7 @@ export class Mine {
         setShared("jira.snapshot", snapshot);
         setShared("jira.blockedBy", unblocked.blockedBy);
         setShared("jira.unseen", [...unseen].filter((key) => snapshot[key]));
-        setShared("jira.issues", Object.fromEntries(mine.map((i) => [i.key, { status: i.status, blocked: blocked.has(i.key) }])));
+        setShared("jira.issues", Object.fromEntries(mine.map((i) => [i.key, { status: i.status, summary: i.summary, blocked: blocked.has(i.key) }])));
         if (me) setShared("jira.me", me);
         this.error = "";
       } catch (e) { this.error = message(e); }
@@ -141,13 +141,11 @@ export class Mine {
       });
       return;
     }
-    // cleanup: refuse before the worktree dialog when anything is unpushed (fails closed).
-    cx.spawn(async () => {
-      const folder = w.space?.folder;
-      const problem = folder ? await cleanupProblem(folder) : "No space or worktree found.";
-      if (problem) return notify({ title: `${item.key}: not cleaned up`, body: problem, level: "warning" });
-      openOverlay({ mod: "worktree", kind: "dialog", width: 520, height: 0.4, props: { space: w.space.id, action: "remove" } });
-    });
+    // cleanup: the dialog shows every check and only cleans up when all pass.
+    if (!w.space?.folder) return notify({ title: `${item.key}: nothing to clean up`, body: "No space or worktree found for it.", level: "warning" });
+    openOverlay({ mod: "jira", kind: "dialog", modal: true, width: 560, height: 330, props: { cleanup: {
+      key: item.key, folder: w.space.folder, space: { id: w.space.id, name: w.space.name },
+      lead: w.lead ? { address: w.lead.address, status: w.lead.status } : null } } });
   }
 
   // tt appends one JSON line per write; each new line becomes a toast and a fresh poll.

@@ -20,7 +20,7 @@ export class Switcher {
   }
 
   local() {
-    const inbox = (shared("jira.inbox")?.items ?? []).map((i) => ({ kind: "inbox", key: i.key, text: `${INBOX[i.type]?.icon ?? "•"} ${i.text}` }));
+    const inbox = (shared("jira.inbox")?.items ?? []).map((i) => ({ kind: "inbox", key: i.key, type: i.type, text: `${INBOX[i.type]?.icon ?? "•"} ${i.text}` }));
     const d = shared("jira.mine") ?? {};
     const issues = [...(d.working ?? []), ...(d.yourMove ?? []), ...(d.stuck ?? []), ...(d.ownerless ?? [])]
       .map((i) => ({ kind: "issue", key: i.key, text: i.summary, status: i.status }));
@@ -65,6 +65,13 @@ export class Switcher {
     });
   }
 
+  // What Enter does on a row, said before it is pressed.
+  action(r, w) {
+    if (r.kind === "inbox") return { send: "send to agent", focus: "go to agent", open: "open issue", cleanup: "clean up" }[INBOX[r.type]?.act] ?? "open";
+    if (w.lead) return w.lead.status ? `go to agent · ${w.lead.status}${w.helpers.length ? ` +${w.helpers.length}` : ""}` : "go to terminal";
+    return w.space ? "resume" : "open";
+  }
+
   render() {
     const t = theme(), rows = this.rows();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
@@ -82,15 +89,19 @@ export class Switcher {
       .child(Input.new(this.input).h(32).px(8).items_center().rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
       .child(v_flex().id("switch-rows").flex_1().min_h(0).overflow_y_scrollbar()
         .when(rows.length === 0, (el) => el.child(div().p(8).text_color(t.dim).child(this.input.value().trim().length >= 3 ? "Searching TT…" : "Nothing here.")))
-        .children(rows.map((r, n) => {
+        .children(rows.flatMap((r, n) => {
           const w = work(r.key);
-          return h_flex().id(`sw-${n}-${r.key}`).flex_none().px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
+          const head = n === 0 || rows[n - 1].kind !== r.kind
+            ? [div().id(`sw-head-${r.kind}`).flex_none().px(8).pt(n ? 8 : 2).pb(2).text_size(11).font_medium().text_color(t.dim)
+              .child({ inbox: "Inbox", issue: "My issues", remote: "Found in TT" }[r.kind])] : [];
+          return [...head, h_flex().id(`sw-${n}-${r.key}`).flex_none().px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
             .when(n === this.at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.go(r, false, cx))
             .child(div().size(7).rounded(4).flex_none().bg(r.status ? statusColor(r.status) : t.dim))
             .child(div().flex_none().text_color(t.accent).child(r.key))
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.text))
-            .when(Boolean(w.lead?.status), (el) => el.child(div().flex_none().text_size(11).text_color(t[w.lead.status] ?? t.dim)
-              .child(w.lead.status + (w.helpers.length ? ` +${w.helpers.length}` : ""))));
-        })));
+            .child(div().flex_none().text_size(11).text_color(w.lead?.status ? t[w.lead.status] ?? t.dim : t.dim)
+              .child(`${n === this.at ? "↵ " : ""}${this.action(r, w)}`))];
+        })))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("↑↓ move · ↵ do it · ⇥ open the issue · esc close"));
   }
 }

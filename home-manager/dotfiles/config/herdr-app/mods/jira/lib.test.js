@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox, cleanupChecks } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -376,4 +376,13 @@ test("unionInbox keeps items from both sides, the newer copy of each", () => {
 test("pruneInbox drops items and dismissals for issues no longer mine", () => {
   const box = { items: [{ id: "TT-1:comment", key: "TT-1" }, { id: "TT-9:agent-done", key: "TT-9" }], dismissed: ["TT-9:cleanup", "TT-1:agent-done"] };
   assert.deepEqual(pruneInbox(box, new Set(["TT-1"])), { items: [{ id: "TT-1:comment", key: "TT-1" }], dismissed: ["TT-1:agent-done"] });
+});
+
+test("cleanupChecks lists each safety check with ok and a reason", () => {
+  assert.deepEqual(cleanupChecks({ status: "", upstream: "origin/feat/x", ahead: 0 }), [
+    { ok: true, text: "No uncommitted changes" }, { ok: true, text: "Everything is pushed to origin/feat/x" }]);
+  const bad = cleanupChecks({ status: " M a.kt\n?? b.kt\n", upstream: "origin/feat/x", ahead: 3 });
+  assert.deepEqual(bad.map((c) => c.ok), [false, false]);
+  assert.match(bad[0].text, /2 files/);
+  assert.match(bad[1].text, /3 unpushed commits/);
 });

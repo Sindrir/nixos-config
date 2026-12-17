@@ -480,14 +480,20 @@ export function linkSessionPlan({ branch, terminal, current }) {
 
 export const mainAction = (work, worktree) => (work.lead ? "go" : work.space || worktree ? "resume" : "start");
 
-export function cleanupCheck({ status, upstream, ahead }) {
-  if (status.trim()) return "It has uncommitted changes.";
-  // Squash merges leave no remote copy of the branch's commits, so a deleted upstream can't be proven safe.
-  if (!upstream) return "Its branch is gone from GitHub or never pushed. If the PR is merged, remove the worktree by hand.";
-  if (!Number.isInteger(ahead)) return "Could not count unpushed commits.";
-  if (ahead > 0) return `It has ${ahead} unpushed commits.`;
-  return null;
+// Each safety check before removing a worktree. Squash merges leave no remote copy of the branch's
+// commits, so a deleted upstream can't be proven safe.
+export function cleanupChecks({ status, upstream, ahead }) {
+  const files = status.split("\n").filter((l) => l.trim()).length;
+  return [
+    files ? { ok: false, text: `It has uncommitted changes (${files} file${files > 1 ? "s" : ""}).` } : { ok: true, text: "No uncommitted changes" },
+    !upstream ? { ok: false, text: "Its branch is gone from GitHub or never pushed. If the PR is merged, remove the worktree by hand." }
+      : !Number.isInteger(ahead) ? { ok: false, text: "Could not count unpushed commits." }
+      : ahead > 0 ? { ok: false, text: `It has ${ahead} unpushed commits.` }
+      : { ok: true, text: `Everything is pushed to ${upstream}` },
+  ];
 }
+
+export const cleanupCheck = (facts) => cleanupChecks(facts).find((c) => !c.ok)?.text ?? null;
 
 // Runs async jobs one at a time in call order; a failed job doesn't stop the next.
 export function serial() {

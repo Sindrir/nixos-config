@@ -9,6 +9,7 @@ import { resume as resumeWork, work as workOf, worktreeFor } from "./herdr-work.
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
 import { Switcher } from "./switch.js";
+import { Cleanup } from "./cleanup.js";
 
 const LIMIT = 50;
 const REFRESH_MS = 120_000;
@@ -59,6 +60,11 @@ export default class Jira extends View {
     if (props()?.part === "mine") {
       this.mine = new Mine();
       this.mine.init(cx);
+      return;
+    }
+    if (props()?.cleanup) {
+      this.cleanup = new Cleanup();
+      this.cleanup.init(cx);
       return;
     }
     if (props()?.switcher) {
@@ -387,6 +393,7 @@ export default class Jira extends View {
   render() {
     if (this.mine) return this.mine.render();
     if (this.switcher) return this.switcher.render();
+    if (this.cleanup) return this.cleanup.render();
     const t = theme();
     const work = ({ key }) => { const w = workOf(key); return { space: w.space, agent: w.lead, work: w }; };
     return v_flex().size_full().p(16).gap(10).bg(t.surface).text_size(13)
