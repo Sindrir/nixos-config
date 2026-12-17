@@ -457,3 +457,12 @@ export function linkSessionPlan({ branch, terminal, current }) {
   const key = keyIn(branch);
   return key?.startsWith(`${PROJECT}-`) && terminal && !current ? { key } : null;
 }
+
+export const mainAction = (work, worktree) => (work.lead ? "go" : work.space || worktree ? "resume" : "start");
+
+export function cleanupCheck({ status, upstream, ahead }) {
+  if (status.trim()) return "It has uncommitted changes.";
+  if (!upstream) return "Its branch was never pushed.";
+  if (ahead > 0) return `It has ${ahead} unpushed commits.`;
+  return null;
+}

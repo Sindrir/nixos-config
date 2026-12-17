@@ -2,19 +2,14 @@
 // finds (jira.issues, jira.unseen, …) for the dialog and the sidebar chips, and turns changes into toasts.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, appHome, checking, exec, home, notify, openOverlay, readTextFile, run, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
-import { JQL, groupMine, isOpenBlocker, mentions, newLogLines, pollEvents, statusColor, unblock } from "./lib.js";
+import { appHome, checking, exec, home, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window } from "herdr";
+import { JQL, groupMine, isOpenBlocker, newLogLines, pollEvents, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
+import { work } from "./herdr-work.js";
 
 const POLL_MS = 120_000;
 const DIALOG = { mod: "jira", kind: "dialog", width: 1400, height: 0.85 };
 const message = (error) => String(error?.message ?? error);
-
-function agentFor(key) {
-  const labelled = new Set(terminals().filter((x) => x.labels?.["jira.key"] === key).map((x) => x.address));
-  return agents().find((a) => labelled.has(a.address))
-    ?? agents().find((a) => { const s = spaces().find((s) => s.id === a.space); return mentions(s?.branch, key) || mentions(s?.name, key); });
-}
 
 export class Mine {
   init(cx) {
@@ -133,7 +128,7 @@ export class Mine {
     const unseen = new Set(shared("jira.unseen") ?? []);
     const header = (text) => div().px(8).pt(8).pb(2).text_size(11).font_medium().text_color(t.dim).child(text);
     const item = (issue, extra) => {
-      const agent = agentFor(issue.key);
+      const w = work(issue.key), agent = w.lead?.status ? w.lead : null;
       return h_flex().id(`mine-${issue.key}`).px(8).py(4).gap(6).items_center().rounded(6).cursor_pointer().flex_none()
         .hover((s) => s.bg(t.hover))
         .on_click(() => (agent ? run("agent.focus", { terminal: agent.address }) : openOverlay({ ...DIALOG, props: { key: issue.key } })))
@@ -142,6 +137,8 @@ export class Mine {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(issue.summary))
         .when(unseen.has(issue.key), (el) => el.child(div().flex_none().text_color(t.accent).child("●")))
         .when(Boolean(agent), (el) => el.child(div().flex_none().text_size(11).text_color(t[agent.status] ?? t.dim).child(agent.status)))
+        .when(w.helpers.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`+${w.helpers.length}`)))
+        .when(w.otherLeads.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.blocked).child("⚠ 2 leads")))
         .when(Boolean(extra), (el) => el.child(extra));
     };
     const group = (title, issues, extra) => (issues?.length ? [header(`${title} (${issues.length})`), ...issues.map((i) => item(i, extra?.(i)))] : []);

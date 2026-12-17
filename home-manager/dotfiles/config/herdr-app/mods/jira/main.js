@@ -3,8 +3,9 @@
 // props.part "mine" is the sidebar section (mine.js); props.key / props.view open the dialog there.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { agents, appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
-import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mentions, movesFor, statusColor, taskFor } from "./lib.js";
+import { appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
+import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
+import { work as workOf, worktreeFor } from "./herdr-work.js";
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
 
@@ -118,6 +119,11 @@ export default class Jira extends View {
       if (key !== this.selected?.key) return; // another issue was picked meanwhile
       this.detail = detail ?? this.detail;
       this.detailError = error;
+      cx.notify();
+      // An existing worktree for the issue turns Start into Resume.
+      const path = await worktreeFor(key, this.repo ?? localStorage.getItem("repo")).catch(() => null);
+      if (key !== this.selected?.key) return;
+      this.worktree = path ? { key, path } : null;
       cx.notify();
       if (!detail) return;
       // The context takes several seconds (parent, siblings, count): show the issue first.
@@ -321,16 +327,25 @@ export default class Jira extends View {
         .when(unseen, (el) => el.child(div().text_color(t.accent).child("●")))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
           .child([issue.type, issue.priority].filter(Boolean).join(" · ")))
-        .when(Boolean(agent), (el) => el.child(div().text_color(t[agent.status] ?? t.unknown).child(`agent ${agent.status}`))))
+        .when(Boolean(agent?.status), (el) => el.child(div().text_color(t[agent.status] ?? t.unknown).child(`agent ${agent.status}`))))
       .child(div().text_color(t.foreground).child(issue.summary));
   }
 
-  renderDetail({ space, agent }) {
+  renderDetail({ space, agent, work }) {
     const t = theme(), { detail } = this, issue = detail ?? this.selected;
+    const worktree = this.worktree?.key === issue.key ? this.worktree.path : null;
+    const action = mainAction(work, worktree);
+    const close = () => { if (props()?.overlay) closeOverlay(props().overlay); };
     const go = () => {
-      if (agent) run("agent.focus", { terminal: agent.address });
-      else run("space.select", { id: space.id });
-      if (props()?.overlay) closeOverlay(props().overlay);
+      run(agent.status ? "agent.focus" : "pane.focus", { terminal: agent.address });
+      close();
+    };
+    // claude --continue picks up the worktree's last conversation.
+    const resume = () => {
+      const argv = ["claude", "--continue"];
+      if (space) { run("space.select", { id: space.id }); run("tab.new", { space: space.id, folder: space.folder, argv, name: issue.key }); }
+      else run("space.new", { folder: worktree, tab: issue.key, argv });
+      close();
     };
     const text = (id, markdown) => TextView.markdown(id, markdown).raw_html(false).selectable(true);
     const moves = movesFor(issue);
@@ -339,8 +354,8 @@ export default class Jira extends View {
         .child(this.badge(issue.status))
         .child(div().flex_1())
         .child(this.button("browser", "Open in Jira", (_e, cx) => this.browser(issue, cx)))
-        .child(space
-          ? this.button("goto", agent ? "Go to agent" : "Go to space", go, { primary: true })
+        .child(action === "go" ? this.button("goto", "Go to agent", go, { primary: true })
+          : action === "resume" ? this.button("resume", "Resume", resume, { primary: true })
           : this.button("start", "Start", (_e, cx) => { if (!this.busy) this.open(issue, cx); }, { primary: true })))
       .child(div().text_size(18).font_weight(700).text_color(t.foreground).child(`${issue.key}  ${issue.summary}`))
       .child(div().text_color(t.muted).child([issue.type, issue.priority,
@@ -372,11 +387,7 @@ export default class Jira extends View {
   render() {
     if (this.mine) return this.mine.render();
     const t = theme();
-    const spaceList = spaces(), agentList = agents();
-    const work = ({ key }) => {
-      const space = spaceList.find((s) => mentions(s.branch, key) || mentions(s.name, key));
-      return { space, agent: space && agentList.find((a) => a.space === space.id) };
-    };
+    const work = ({ key }) => { const w = workOf(key); return { space: w.space, agent: w.lead, work: w }; };
     return v_flex().size_full().p(16).gap(10).bg(t.surface).text_size(13)
       .child(h_flex().gap(6).items_center()
         .children(VIEWS.map((view) => this.button(`view-${view.id}`, view.label,

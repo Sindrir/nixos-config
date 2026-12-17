@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -328,4 +328,18 @@ test("linkSessionPlan only labels an unlabelled terminal on a TT branch", () => 
   assert.equal(linkSessionPlan({ branch: "feat/x-TT-12", terminal: null, current: null }), null);
   assert.equal(linkSessionPlan({ branch: "feat/x-TT-12", terminal: "t3", current: "TT-9" }), null);
   assert.equal(linkSessionPlan({ branch: "fix/utf-8-TTKV-3", terminal: "t3", current: null }), null);
+});
+
+test("mainAction: go to a lead, resume a worktree, else start", () => {
+  assert.equal(mainAction({ lead: { address: "t1" } }, "/w"), "go");
+  assert.equal(mainAction({ lead: null, space: { id: "s1" } }, null), "resume");
+  assert.equal(mainAction({ lead: null, space: null }, "/w/tt-1"), "resume");
+  assert.equal(mainAction({ lead: null, space: null }, null), "start");
+});
+
+test("cleanupCheck refuses dirty, unpushed and never-pushed worktrees", () => {
+  assert.equal(cleanupCheck({ status: "", upstream: "origin/x", ahead: 0 }), null);
+  assert.match(cleanupCheck({ status: " M a.kt", upstream: "origin/x", ahead: 0 }), /uncommitted/);
+  assert.match(cleanupCheck({ status: "", upstream: "origin/x", ahead: 2 }), /2 unpushed commits/);
+  assert.match(cleanupCheck({ status: "", upstream: "", ahead: 0 }), /never pushed/);
 });
