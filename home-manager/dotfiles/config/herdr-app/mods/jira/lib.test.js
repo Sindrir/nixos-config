@@ -395,4 +395,6 @@ test("direction: arrows always, hjkl when not typing, ctrl+j/k/n/p while typing"
   assert.deepEqual(["j", "k", "n", "p"].map((k) => direction(key(k, true), { typing: true })), ["down", "up", "down", "up"]);
   assert.equal(direction(key("j", true)), null); // ctrl+j outside a text field is left alone
   assert.equal(direction(key("x")), null);
+  assert.deepEqual(["down", "up"].map((k) => direction(key(k, true), { typing: true })), ["down", "up"]);
+  assert.deepEqual(["down", "up"].map((k) => direction(key(k, true))), ["down", "up"]);
 });

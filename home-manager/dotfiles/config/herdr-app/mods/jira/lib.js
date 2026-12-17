@@ -507,7 +507,7 @@ const VIM = { j: "down", k: "up", h: "left", l: "right" };
 const TYPING = { j: "down", k: "up", n: "down", p: "up" };
 export function direction(e, { typing = false } = {}) {
   const m = e.modifiers ?? {}, bare = !m.control && !m.alt && !m.platform && !m.shift;
-  if (ARROWS[e.key] && bare) return ARROWS[e.key];
+  if (ARROWS[e.key] && !m.alt && !m.platform && !m.shift) return ARROWS[e.key]; // ctrl+arrow too
   if (bare && !typing) return VIM[e.key] ?? null;
   if (typing && m.control && !m.alt && !m.platform) return TYPING[e.key] ?? null;
   return null;
