@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Jira for people and agents in TT, following the team's flow and ownership rules (lib.js).
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, rename, stat } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { jira } from "./jira.js";
-import { JQL, READY, IN_PROGRESS, asKey, findMove, formatContext, groupMine, linkArgs, parseArgs, searchJql } from "./lib.js";
+import { INBOX, JQL, READY, IN_PROGRESS, asKey, findMove, formatContext, groupMine, linkArgs, linkSessionPlan, parseArgs, parseInbox, searchJql, startWorkPlan, ttTerm, workFor } from "./lib.js";
 
 const USAGE = `tt: Jira for TT, following the team's flow.
-Read:   tt mine | tt view KEY | tt search "words or JQL"
+Read:   tt mine | tt view KEY | tt search "words or JQL" | tt where KEY | tt inbox [KEY]
 Start:  tt start-work KEY | tt adopt KEY
 Write:  tt comment KEY "text" | tt move KEY "Status" | tt link KEY blocks|blocked-by|relates|duplicates OTHER
         tt create --type Bug|Teknisk|Brukerhistorie|Utviklingsoppgave --summary "…" [--parent KEY] [--relates KEY]
@@ -39,7 +39,49 @@ async function writable(key, other) {
   throw new Error(`${key} belongs to ${ownersOf(detail)}. Ask the user, then use \`tt --other …\`.`);
 }
 
+// Live terminals with labels and parents: `hc ls` has no labels, so each one is read with `hc get`.
+async function herdrTerms() {
+  const ls = await exec("hc", ["ls"]);
+  if (ls.code !== 0) return [];
+  const live = JSON.parse(ls.stdout).terminals.filter((t) => t.state === "live");
+  const got = await Promise.all(live.map((t) => exec("hc", ["get", t.address])));
+  return got.filter((r) => r.code === 0).map((r) => ttTerm(JSON.parse(r.stdout)));
+}
+const describe = (key, w) => [
+  w.lead ? `${key}: lead ${w.lead.address} (${w.lead.status ?? "no agent"})` : `${key}: no agent`,
+  ...w.helpers.map((t) => `  helper ${t.address} (${t.status ?? "no agent"})`),
+  ...w.otherLeads.map((t) => `  ⚠ another lead ${t.address}: tell the user`),
+].join("\n");
+
 const commands = {
+  async where([key]) {
+    key = asKey(key);
+    return describe(key, workFor(key, await herdrTerms(), []));
+  },
+
+  // Run by the SessionStart hook: never fails, prints only when it labelled the terminal.
+  async "link-session"() {
+    try {
+      const terminal = process.env.HC_TERMINAL_ID ?? null;
+      if (!terminal) return "";
+      const branch = (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+      const terms = await herdrTerms();
+      const plan = linkSessionPlan({ branch, terminal, current: terms.find((t) => t.address === terminal)?.key ?? null });
+      if (!plan) return "";
+      await exec("hc", ["label", terminal, `jira.key=${plan.key}`]);
+      const w = workFor(plan.key, await herdrTerms(), []);
+      return startWorkPlan(w, terminal) === "warn"
+        ? `This session is linked to ${plan.key}. ${plan.key} is also being worked on in ${w.lead.address}: tell the user before doing overlapping work.`
+        : `This session is linked to ${plan.key} (run \`tt view ${plan.key}\` for the issue).`;
+    } catch { return ""; }
+  },
+
+  async inbox([key]) {
+    const box = parseInbox(await readFile(`${LOG_DIR}/inbox.json`, "utf8").catch(() => null));
+    const items = box.items.filter((i) => !key || i.key === asKey(key));
+    return items.map((i) => `${INBOX[i.type]?.icon ?? "•"} ${i.text}${i.count > 1 ? ` (${i.count})` : ""}`).join("\n") || "Inbox is empty.";
+  },
+
   async mine() {
     const [mine, stuck, ownerless, release] = await Promise.all([api.search(JQL.mine, 100), api.search(JQL.stuck), api.search(JQL.ownerless, 30), api.count(JQL.release)]);
     const g = groupMine(mine, { stuck });
@@ -69,12 +111,18 @@ const commands = {
     if (owner === "other" && !other) throw new Error(`${key} belongs to ${ownersOf(detail)}. Ask the user, then use \`tt --other start-work ${key}\`.`);
     const done = [], problems = [];
     // Moving from Klar for utvikling assigns me; Jira rule A then sets me as Ansvarlig utvikler.
-    if (detail.status === READY) { problems.push(...(await api.move(detail, findMove(detail, IN_PROGRESS)))); done.push(`moved to ${IN_PROGRESS} and assigned to you`); }
-    else if (owner === "unowned") { await api.assignMe(key); done.push("adopted (assigned to you)"); }
     const terminal = process.env.HC_TERMINAL_ID;
+    const work = workFor(key, terminal ? await herdrTerms() : [], []);
+    const plan = startWorkPlan(work, terminal ?? null);
+    // A helper works under the issue's lead: Jira is already set up.
+    if (plan !== "helper") {
+      if (detail.status === READY) { problems.push(...(await api.move(detail, findMove(detail, IN_PROGRESS)))); done.push(`moved to ${IN_PROGRESS} and assigned to you`); }
+      else if (owner === "unowned") { await api.assignMe(key); done.push("adopted (assigned to you)"); }
+    }
     const label = terminal ? await exec("hc", ["label", terminal, `jira.key=${key}`]) : null;
-    if (label?.code === 0) done.push("this terminal is labelled for Herdr");
+    if (label?.code === 0) done.push(plan === "helper" ? `this terminal is a helper under ${work.lead.address}` : "this terminal is labelled for Herdr");
     else problems.push("Could not label this terminal for Herdr (not running inside Herdr?).");
+    if (plan === "warn") problems.push(`⚠ ${key} is also being worked on in ${work.lead.address}. Tell the user before doing overlapping work.`);
     await log(key, `start-work: ${done.join(", ") || "nothing to change"}`);
     return [`${key}: ${done.join(", ") || "already in progress and yours"}.`, ...problems, `Next: tt view ${key}, then read its parent and epic.`].join("\n");
   },
@@ -132,7 +180,8 @@ try {
     console.log(USAGE);
     process.exit(command === "help" ? 0 : 1);
   }
-  console.log(await commands[command](args, flags, other));
+  const out = await commands[command](args, flags, other);
+  if (out) console.log(out);
 } catch (error) {
   const text = String(error?.message ?? error);
   console.error(`tt: ${text}`);
