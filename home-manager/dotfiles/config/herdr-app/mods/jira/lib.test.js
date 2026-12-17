@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
 test("parses issues, also after leading text", () => {
   const row = { key: "TT-1", fields: { summary: "S", status: { name: "QA" }, issuetype: { name: "Bug" }, priority: null } };
-  const want = [{ key: "TT-1", summary: "S", status: "QA", type: "Bug", priority: "" }];
+  const want = [{ key: "TT-1", summary: "S", status: "QA", statusCategory: "", type: "Bug", priority: "", assignee: "", assigneeId: "" }];
   assert.deepEqual(parseIssues(ok(JSON.stringify([row]))), want);
   assert.deepEqual(parseIssues(ok(`note\n${JSON.stringify({ issues: [row] })}`)), want);
   assert.deepEqual(parseIssues(ok("")), []);
@@ -150,4 +150,70 @@ test("my issues fall into groups, stuck and blocked ones apart", () => {
   assert.deepEqual(g.yourMove.map((x) => x.key), ["TT-3"]);
   assert.deepEqual(g.stuck.map((x) => x.key), ["TT-2", "TT-5"]);
   assert.equal(g.stage, 1);
+});
+
+const issue = (key, status = "QA", type = "Teknisk", extra = {}) =>
+  ({ key, fields: { summary: `S ${key}`, status: { name: status, statusCategory: { key: status === "Ferdig" ? "done" : "indeterminate" } }, issuetype: { name: type }, ...extra } });
+
+test("detail carries owner, parent, subtasks and links", () => {
+  const fields = {
+    ...issue("TT-5", "Under utvikling").fields,
+    assignee: { displayName: "Test Person", accountId: "acc-1" },
+    customfield_11139: [{ displayName: "Test Person", accountId: "acc-1" }],
+    parent: issue("TT-4", "Under utvikling", "Teknisk"),
+    subtasks: [issue("TT-6", "Klar for utvikling", "Utviklingsoppgave")],
+    issuelinks: [
+      { type: { name: "Blocks", outward: "blocks", inward: "is blocked by" }, inwardIssue: issue("TT-9", "Kodegjennomgang") },
+      { type: { name: "Relates", outward: "relates to", inward: "relates to" }, outwardIssue: issue("TT-8") },
+      { type: { name: "Blocks" } },
+    ],
+    comment: { total: 1, comments: [{ id: "1", created: "2026-01-01T10:00:00.000+0100", author: { displayName: "Test Person", accountId: "acc-2" }, body: null }] },
+  };
+  const d = parseDetail(ok(JSON.stringify({ key: "TT-5", fields })));
+  assert.deepEqual(d.owners, ["Test Person"]);
+  assert.equal(d.assigneeId, "acc-1");
+  assert.equal(d.parent.key, "TT-4");
+  assert.deepEqual(d.subtasks.map((s) => s.key), ["TT-6"]);
+  assert.deepEqual(d.links.map((l) => [l.key, l.label, l.out]), [["TT-9", "is blocked by", false], ["TT-8", "relates to", true]]);
+  assert.equal(d.comments[0].authorId, "acc-2");
+  assert.ok(isOpenBlocker(d.links[0]));
+  assert.ok(!isOpenBlocker(d.links[1]));
+});
+
+test("context tree finds the epic above a subtask and marks the issue itself", () => {
+  const plain = (key, status, type) => ({ key, summary: `S ${key}`, status, statusCategory: "", type, priority: "", assignee: "", assigneeId: "" });
+  const epic = plain("TT-1", "I gang", "Epic");
+  const parent = { ...plain("TT-4", "Under utvikling", "Teknisk"), parent: epic, subtasks: [] };
+  const detail = { ...plain("TT-5", "Under utvikling", "Utviklingsoppgave"), subtasks: [],
+    links: [{ ...plain("TT-9", "Kodegjennomgang", "Bug"), linkType: "Blocks", label: "is blocked by", out: false }] };
+  const c = contextOf(detail, { parent, siblings: [plain("TT-5", "Under utvikling", "Utviklingsoppgave"), plain("TT-6", "QA", "Utviklingsoppgave")], total: 23 });
+  assert.equal(c.epic.key, "TT-1");
+  assert.equal(c.parent.key, "TT-4");
+  assert.deepEqual(c.siblings.map((s) => s.self), [true, false]);
+  assert.equal(c.more, 21);
+  assert.ok(c.links[0].blocking);
+  const text = formatContext(c);
+  assert.match(text, /^Epic: {5}TT-1 · Epic · I gang · S TT-1$/m);
+  assert.match(text, /^ {2}▶ TT-5 /m);
+  assert.match(text, /\+21 more/);
+  assert.match(text, /is blocked by TT-9 · Bug · Kodegjennomgang · S TT-9 🔒$/m);
+  const direct = contextOf({ ...plain("TT-4", "Under utvikling", "Teknisk"), subtasks: [], links: [] }, { parent: epic, siblings: [], total: 0 });
+  assert.equal(direct.epic.key, "TT-1");
+  assert.equal(direct.parent, null);
+});
+
+test("polls give events for status changes and others' comments, not on the first poll", () => {
+  const prev = { "TT-1": { status: "Kodegjennomgang", comments: 1, lastAuthorId: "me" }, "TT-2": { status: "Under utvikling", comments: 0, lastAuthorId: "" } };
+  const next = { "TT-1": { status: "QA", comments: 2, lastAuthorId: "acc-2" }, "TT-2": { status: "Under utvikling", comments: 1, lastAuthorId: "me" }, "TT-3": { status: "QA", comments: 5, lastAuthorId: "acc-2" } };
+  assert.deepEqual(pollEvents(prev, next, "me"), [
+    { key: "TT-1", kind: "status", text: "TT-1 moved to QA, your move" },
+    { key: "TT-1", kind: "comment", text: "TT-1: new comment" },
+  ]);
+  assert.deepEqual(pollEvents({}, next, "me"), []);
+});
+
+test("an issue is unblocked when its last open blocker is resolved", () => {
+  const { events, blockedBy } = unblock({ "TT-1": ["TT-9"], "TT-2": ["TT-9", "TT-8"] }, new Set(["TT-9"]));
+  assert.deepEqual(events, [{ key: "TT-1", kind: "unblocked", text: "TT-1 is no longer blocked" }]);
+  assert.deepEqual(blockedBy, { "TT-2": ["TT-8"] });
 });

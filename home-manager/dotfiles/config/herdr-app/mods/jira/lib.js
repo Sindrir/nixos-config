@@ -51,20 +51,32 @@ export function failure({ code, stdout, stderr }) {
   return (error ?? (stderr || stdout)).replace("✗ Error:", "").trim() || `acli exited with ${code}`;
 }
 
-function parseJson(result) {
+export function parseJson(result) {
   const error = failure(result);
   if (error) throw new Error(error);
   const start = result.stdout.search(/[[{]/); // text can come before the JSON
   return start < 0 ? null : JSON.parse(result.stdout.slice(start));
 }
 
-const toIssue = ({ key, fields }) => ({
+const toIssue = ({ key, fields = {} }) => ({
   key,
   summary: fields.summary ?? "",
   status: fields.status?.name ?? "",
+  statusCategory: fields.status?.statusCategory?.key ?? "",
   type: fields.issuetype?.name ?? "",
   priority: fields.priority?.name ?? "",
+  assignee: fields.assignee?.displayName ?? "",
+  assigneeId: fields.assignee?.accountId ?? "",
 });
+
+// In issue X's links, `outwardIssue: Y` reads "X <outward> Y" (X blocks Y); `inwardIssue: Y` reads "X <inward> Y".
+function toLink(link) {
+  const other = link.outwardIssue ?? link.inwardIssue;
+  if (!other) return null;
+  const out = Boolean(link.outwardIssue);
+  return { ...toIssue(other), linkType: link.type?.name ?? "", label: (out ? link.type?.outward : link.type?.inward) ?? link.type?.name ?? "", out };
+}
+export const isOpenBlocker = (link) => link.linkType === "Blocks" && !link.out && !resolvesBlock(link);
 
 export function parseIssues(result) {
   const data = parseJson(result);
@@ -79,17 +91,20 @@ const when = (time) => (time ?? "").slice(0, 16).replace("T", " ");
 export function parseDetail(result) {
   const data = parseJson(result);
   if (!data?.fields) throw new Error("Unexpected JSON from acli.");
-  const { description, comment, assignee, updated } = data.fields;
+  const { description, comment, updated, parent, subtasks, issuelinks } = data.fields;
   const comments = comment?.comments ?? [];
   return {
     ...toIssue(data),
-    assignee: assignee?.displayName ?? "",
+    owners: (data.fields[OWNER_FIELD] ?? []).map((user) => user.displayName),
     updated: when(updated),
     description: toMarkdown(description),
     commentCount: comment?.total ?? comments.length,
     comments: [...comments].sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).map((c) => ({
-      id: c.id, author: c.author?.displayName ?? "Unknown", created: when(c.created), body: toMarkdown(c.body),
+      id: c.id, author: c.author?.displayName ?? "Unknown", authorId: c.author?.accountId ?? "", created: when(c.created), body: toMarkdown(c.body),
     })),
+    parent: parent ? toIssue(parent) : null,
+    subtasks: (subtasks ?? []).map(toIssue),
+    links: (issuelinks ?? []).map(toLink).filter(Boolean),
   };
 }
 
@@ -256,6 +271,62 @@ export function groupMine(issues, { stuck = [], blocked = new Set() } = {}) {
     stuck: [...stuck, ...issues.filter((i) => blocked.has(i.key) && !stuckKeys.has(i.key))],
     stage: issues.filter((i) => i.status === STAGE).length,
   };
+}
+
+const mark = (key) => (issue) => ({ ...issue, self: issue.key === key });
+
+export function contextOf(detail, { parent = null, siblings = [], total = 0, children = [], childTotal = 0 } = {}) {
+  const epic = parent?.type === "Epic" ? parent : parent?.parent?.type === "Epic" ? parent.parent : null;
+  return {
+    epic,
+    parent: parent && parent !== epic ? parent : null,
+    siblings: siblings.map(mark(detail.key)),
+    more: Math.max(0, total - siblings.length),
+    children: children.map(mark(detail.key)),
+    moreChildren: Math.max(0, childTotal - children.length),
+    subtasks: detail.subtasks,
+    links: detail.links.map((link) => ({ ...link, blocking: isOpenBlocker(link) })),
+  };
+}
+
+const line = (i) => `${i.key} · ${i.type} · ${i.status} · ${i.summary}`;
+export function formatContext(c) {
+  const out = [];
+  const many = (title, issues, more) => {
+    if (!issues.length) return;
+    out.push(title, ...issues.map((i) => `  ${i.self ? "▶" : " "} ${line(i)}`));
+    if (more) out.push(`    +${more} more`);
+  };
+  if (c.epic) out.push(`Epic:     ${line(c.epic)}`);
+  if (c.parent) out.push(`Parent:   ${line(c.parent)}`);
+  many("Siblings:", c.siblings, c.more);
+  many("Children:", c.children, c.moreChildren);
+  many("Subtasks:", c.subtasks, 0);
+  if (c.links.length) out.push("Links:", ...c.links.map((l) => `    ${l.label} ${line(l)}${l.blocking ? " 🔒" : ""}`));
+  return out.join("\n");
+}
+
+// Snapshots: { [key]: { status, comments, lastAuthorId } }. Keys new to `prev` give no events (first poll).
+export function pollEvents(prev, next, me) {
+  const events = [];
+  for (const [key, now] of Object.entries(next)) {
+    const was = prev[key];
+    if (!was) continue;
+    if (was.status !== now.status) events.push({ key, kind: "status", text: `${key} moved to ${now.status}${now.status === "QA" ? ", your move" : ""}` });
+    if (now.comments > was.comments && now.lastAuthorId && now.lastAuthorId !== me) events.push({ key, kind: "comment", text: `${key}: new comment` });
+  }
+  return events;
+}
+
+// blockedBy: { [myKey]: openBlockerKeys[] }. An event once the last open blocker is resolved.
+export function unblock(blockedBy, resolved) {
+  const events = [], next = {};
+  for (const [key, blockers] of Object.entries(blockedBy)) {
+    const open = blockers.filter((b) => !resolved.has(b));
+    if (open.length) next[key] = open;
+    else events.push({ key, kind: "unblocked", text: `${key} is no longer blocked` });
+  }
+  return { events, blockedBy: next };
 }
 
 export function branchFor({ key, summary, type }) {
