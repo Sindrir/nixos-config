@@ -108,6 +108,9 @@ test("keys are found in branches of any project and validated", () => {
   assert.equal(keyIn("fix/thing-TTKV-16"), "TTKV-16");
   assert.equal(keyIn("main"), null);
   assert.equal(keyIn(undefined), null);
+  assert.equal(keyIn("UTF-8 fix TT-12"), "TT-12");
+  assert.equal(keyIn("feat/tt-12-x"), "TT-12");
+  assert.equal(keyIn("fix issue-2 now"), null);
   assert.equal(asKey("ttkv-16"), "TTKV-16");
   assert.throws(() => asKey("TT-"), /not a Jira key/);
   assert.throws(() => asKey(undefined), /not a Jira key/);
@@ -119,6 +122,7 @@ test("--other only counts as the first argument", () => {
   assert.deepEqual(parseArgs(["create", "--type", "Bug", "--summary", "S"]), { other: false, command: "create", args: [], flags: { type: "Bug", summary: "S" } });
   assert.throws(() => parseArgs(["create", "--type"]), /--type needs a value/);
   assert.equal(parseArgs([]).command, "help");
+  assert.deepEqual(parseArgs(["comment", "TT-1", "--- update ---"]).args, ["TT-1", "--- update ---"]);
 });
 
 test("links point the right way", () => {
@@ -218,8 +222,8 @@ test("an issue is unblocked when its last open blocker is resolved", () => {
   assert.deepEqual(blockedBy, { "TT-2": ["TT-8"] });
 });
 
-test("a shrunk log gives no toasts instead of all of them again", () => {
+test("a rotated log shows only the lines written since", () => {
   assert.deepEqual(newLogLines(1, ["a", "b"]), ["b"]);
   assert.deepEqual(newLogLines(2, ["a", "b"]), []);
-  assert.deepEqual(newLogLines(5, ["a", "b"]), []);
+  assert.deepEqual(newLogLines(5, ["c"]), ["c"]);
 });

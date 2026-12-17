@@ -224,13 +224,20 @@ export const resolvesBlock = ({ status, statusCategory }) => [STAGE, "QA", PRODU
 // `isMine` comes from JQL with currentUser(): acli can't tell us our own account id.
 export const ownership = ({ assignee, owners }, isMine) => (isMine ? "mine" : !assignee && owners.length === 0 ? "unowned" : "other");
 
-export const keyIn = (text) => (text ?? "").match(/(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]+-\d+)(?![0-9])/)?.[1] ?? null;
+// A TT key wins in any case ("feat/tt-12"); other projects only in upper case, so "UTF-8" loses to it.
+export function keyIn(text) {
+  const keys = [...(text ?? "").matchAll(/(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]+-\d+)(?![0-9])/g)].map((m) => m[1]);
+  const tt = keys.find((k) => k.toUpperCase().startsWith(`${PROJECT}-`));
+  return tt?.toUpperCase() ?? keys.find((k) => /^[A-Z][A-Z0-9]+-/.test(k)) ?? null;
+}
 
 export function asKey(text) {
   const key = String(text ?? "").toUpperCase();
   if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) throw new Error(`"${text ?? ""}" is not a Jira key like TT-123.`);
   return key;
 }
+
+const FLAGS = ["--type", "--summary", "--parent", "--relates"];
 
 // `--other` is only honoured first, so Claude's permission rule `Bash(tt --other:*)` sees it.
 export function parseArgs(argv) {
@@ -240,7 +247,8 @@ export function parseArgs(argv) {
   const [command = "help", ...tail] = rest;
   const args = [], flags = {};
   for (let i = 0; i < tail.length; i++) {
-    if (!tail[i].startsWith("--")) { args.push(tail[i]); continue; }
+    // Only known flags: a comment like "--- update ---" stays text.
+    if (!FLAGS.includes(tail[i])) { args.push(tail[i]); continue; }
     const value = tail[i + 1];
     if (value === undefined || value.startsWith("--")) throw new Error(`${tail[i]} needs a value.`);
     flags[tail[i].slice(2)] = value;
@@ -318,8 +326,8 @@ export function pollEvents(prev, next, me) {
   return events;
 }
 
-// tt's log lines not yet shown. A shorter log was trimmed or edited: show nothing rather than all of it again.
-export const newLogLines = (seen, lines) => (seen <= lines.length ? lines.slice(seen) : []);
+// tt's log lines not yet shown. A shorter log was rotated by tt: everything in it is new.
+export const newLogLines = (seen, lines) => (seen <= lines.length ? lines.slice(seen) : lines);
 
 // blockedBy: { [myKey]: openBlockerKeys[] }. An event once the last open blocker is resolved.
 export function unblock(blockedBy, resolved) {

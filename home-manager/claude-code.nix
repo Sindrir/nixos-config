@@ -69,7 +69,10 @@ in
           "create-bulk"
           "delete"
           "archive"
+          "unarchive"
           "clone"
+          "attachment"
+          "watcher"
         ];
         # Writing to someone else's issue needs the user's yes.
         ask = [ "Bash(tt --other:*)" ];

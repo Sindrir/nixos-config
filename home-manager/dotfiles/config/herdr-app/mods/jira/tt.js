@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Jira for people and agents in TT, following the team's flow and ownership rules (lib.js).
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { jira } from "./jira.js";
 import { JQL, READY, IN_PROGRESS, asKey, findMove, formatContext, groupMine, linkArgs, parseArgs, searchJql } from "./lib.js";
@@ -22,9 +22,11 @@ const row = (i) => `${i.key.padEnd(9)} ${i.status.padEnd(22)} ${i.type.padEnd(18
 // The Herdr mod watches this file and shows each line as a toast.
 async function log(key, action) {
   await mkdir(LOG_DIR, { recursive: true });
-  // The mod reads the whole file (max 1 MiB): keep the last 1000 lines.
-  if ((await stat(LOG).catch(() => null))?.size > 500_000) await writeFile(LOG, (await readFile(LOG, "utf8")).split("\n").slice(-1001).join("\n"));
-  await appendFile(LOG, `${JSON.stringify({ at: new Date().toISOString(), key, action, by: process.env.CLAUDECODE ? "agent" : "you" })}\n`);
+  // The mod reads the whole file (max 1 MiB): rotate instead of trimming, so a parallel tt run's append is never overwritten.
+  if ((await stat(LOG).catch(() => null))?.size > 500_000) await rename(LOG, `${LOG}.1`).catch(() => {});
+  // Agents run tt without a terminal; CLAUDECODE alone could be unset by the agent.
+  const by = process.env.CLAUDECODE || !process.stdin.isTTY ? "agent" : "you";
+  await appendFile(LOG, `${JSON.stringify({ at: new Date().toISOString(), key, action, by })}\n`);
 }
 
 const ownersOf = (detail) => [detail.assignee, ...detail.owners].filter(Boolean).join(", ");
