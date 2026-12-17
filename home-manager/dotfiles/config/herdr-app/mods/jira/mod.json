@@ -1,9 +1,29 @@
 {
   "place": "none",
   "title": "Jira",
-  "overlay": { "kind": "dialog", "width": 1400, "height": 0.85 },
+  "overlay": {
+    "kind": "dialog",
+    "width": 1400,
+    "height": 0.85
+  },
   "palette": [
-    { "title": "Jira issues", "command": "mod.open", "args": { "name": "jira" }, "words": "work tasks board tickets" },
-    { "title": "Jira issues in a tab", "command": "tab.new", "args": { "mod": "jira", "name": "Jira" }, "words": "work tasks board tickets" }
-  ]
+    {
+      "title": "Jira issues",
+      "command": "mod.open",
+      "args": {
+        "name": "jira"
+      },
+      "words": "work tasks board tickets"
+    },
+    {
+      "title": "Jira issues in a tab",
+      "command": "tab.new",
+      "args": {
+        "mod": "jira",
+        "name": "Jira"
+      },
+      "words": "work tasks board tickets"
+    }
+  ],
+  "focusable": true
 }

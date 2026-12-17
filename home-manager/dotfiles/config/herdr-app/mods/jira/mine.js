@@ -2,14 +2,15 @@
 // finds (jira.issues, jira.unseen, …) for the dialog and the sidebar chips, and turns changes into toasts.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, checking, exec, home, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window } from "herdr";
-import { JQL, groupMine, isOpenBlocker, newLogLines, pollEvents, statusColor, unblock } from "./lib.js";
+import { appHome, checking, exec, hc, home, nextCommand, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window, writeTextFile } from "herdr";
+import { INBOX, JQL, agentInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
-import { work } from "./herdr-work.js";
+import { cleanupProblem, work } from "./herdr-work.js";
 
 const POLL_MS = 120_000;
 const DIALOG = { mod: "jira", kind: "dialog", width: 1400, height: 0.85 };
 const message = (error) => String(error?.message ?? error);
+const STATE_DIR = `${home()}/.local/state/tt`, INBOX_FILE = `${STATE_DIR}/inbox.json`;
 
 export class Mine {
   init(cx) {
@@ -17,7 +18,21 @@ export class Mine {
     this.error = "";
     this.polling = false;
     this.adopting = new Set();
+    this.inbox = shared("jira.inbox") ?? { items: [], dismissed: [] };
+    this.at = 0;
+    this.handle = cx.focus_handle();
     if (checking()) return;
+    cx.spawn(async (cx) => { this.inbox = parseInbox(await readTextFile(INBOX_FILE)); setShared("jira.inbox", this.inbox); cx.notify(); });
+    cx.timer.every(5_000, (cx) => this.tickAgents(cx));
+    // Key commands for this mod ("<mod>:<command>" in keys.json, or a toast's action).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "inbox" || command === "focus") { this.at = 0; this.handle.focus(); }
+        if (command === "switch") openOverlay({ mod: "jira", kind: "popup", at: "top", offset: 40, width: 680, height: 0.7, props: { switcher: true } });
+        cx.notify();
+      }
+    });
     // exec rejects when the script can't start: report, don't crash.
     cx.spawn(async () => this.ensureSidebar().catch((e) => notify({ title: "Jira sidebar patch failed; the old sidebar stays", body: message(e), level: "error" })));
     this.poll(cx);
@@ -53,10 +68,11 @@ export class Mine {
         const unblocked = unblock(blockedBy, resolved);
         const me = shared("jira.me") ?? (await api.myAccountId());
         const unseen = new Set(shared("jira.unseen") ?? []);
-        for (const event of [...pollEvents(prev, snapshot, me), ...unblocked.events]) {
-          if (event.kind === "comment") unseen.add(event.key);
-          notify({ title: event.text, level: event.kind === "unblocked" ? "success" : "info" });
-        }
+        for (const event of pollEvents(prev, snapshot, me)) if (event.kind === "comment") unseen.add(event.key);
+        // The first poll takes the current stuck list as known, so old ones don't flood the inbox.
+        const stuckKeys = stuck.map((i) => i.key);
+        this.addInbox(pollInbox({ prev, next: snapshot, me, unblocked: unblocked.events, stuck: stuckKeys, stuckBefore: shared("jira.stuck") ?? stuckKeys }), cx);
+        setShared("jira.stuck", stuckKeys);
         const blocked = new Set(Object.keys(unblocked.blockedBy));
         this.data = { ...groupMine(mine, { stuck, blocked }), ownerless, release };
         setShared("jira.mine", this.data);
@@ -69,6 +85,63 @@ export class Mine {
       } catch (e) { this.error = message(e); }
       this.polling = false;
       cx.notify();
+    });
+  }
+
+  saveInbox(next, cx) {
+    this.inbox = next;
+    this.at = Math.min(this.at, Math.max(0, next.items.length - 1));
+    setShared("jira.inbox", next);
+    cx.spawn(async () => {
+      await exec("mkdir", ["-p", STATE_DIR]);
+      // Only this mod writes the file; a stale snapshot just means retry with the fresh one.
+      for (let i = 0; i < 2; i++) {
+        try { await writeTextFile(INBOX_FILE, JSON.stringify(next), await readTextFile(INBOX_FILE)); return; } catch { /* retry once */ }
+      }
+    });
+    cx.notify();
+  }
+
+  addInbox(change, cx) {
+    const before = new Set(this.inbox.items.map((i) => `${i.id}:${i.count}`));
+    const next = mergeInbox(this.inbox, change, Date.now());
+    if (JSON.stringify(next) === JSON.stringify(this.inbox)) return;
+    for (const i of next.items) if (!before.has(`${i.id}:${i.count}`)) notify({ title: `${INBOX[i.type].icon} ${i.text}`, level: "info", action: { name: "jira.inbox" } });
+    this.saveInbox(next, cx);
+  }
+
+  tickAgents(cx) {
+    const issues = shared("jira.issues");
+    if (!issues) return;
+    this.addInbox(agentInbox(issues, Object.fromEntries(Object.keys(issues).map((k) => [k, work(k)]))), cx);
+  }
+
+  act(item, cx) {
+    if (!item) return;
+    const w = work(item.key), kind = INBOX[item.type]?.act;
+    const open = () => openOverlay({ ...DIALOG, props: { key: item.key } });
+    if (kind === "focus") return w.lead ? run("agent.focus", { terminal: w.lead.address }) : open();
+    if (kind === "open" || (kind === "send" && !w.lead)) return open();
+    if (kind === "send") {
+      cx.spawn(async (cx) => {
+        let text = item.text;
+        if (item.type !== "unblocked") {
+          const detail = await jira(exec, (ms) => cx.sleep(ms)).view(item.key).catch(() => null);
+          const comments = detail?.comments.slice(0, Math.max(item.count, 1)).map((c) => `${c.author}: ${c.body}`).join("\n\n");
+          if (comments) text += `. Latest comments:\n${comments}`;
+        } else text += ": you can continue.";
+        const r = await hc(["send", w.lead.address, sendFrame(item.key, text)]);
+        if (r.code === 0) this.saveInbox(dismiss(this.inbox, item.id), cx);
+        else notify({ title: `${item.key}: the agent is gone. Open the issue instead.`, level: "warning", action: { name: "jira.inbox" } });
+      });
+      return;
+    }
+    // cleanup: refuse before the worktree dialog when anything is unpushed (fails closed).
+    cx.spawn(async () => {
+      const folder = w.space?.folder;
+      const problem = folder ? await cleanupProblem(folder) : "No space or worktree found.";
+      if (problem) return notify({ title: `${item.key}: not cleaned up`, body: problem, level: "warning" });
+      openOverlay({ mod: "worktree", kind: "dialog", width: 520, height: 0.4, props: { space: w.space.id, action: "remove" } });
     });
   }
 
@@ -141,14 +214,35 @@ export class Mine {
         .when(w.otherLeads.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.blocked).child("⚠ 2 leads")))
         .when(Boolean(extra), (el) => el.child(extra));
     };
+    const box = this.inbox.items, focused = this.handle.is_focused();
+    const inboxRows = box.length ? [header(`Inbox (${box.length})`), ...box.map((i, n) => h_flex().id(`inbox-${i.id}`).px(8).py(4).gap(6).items_center().rounded(6).cursor_pointer().flex_none()
+      .when(focused && n === this.at, (el) => el.bg(t.hover))
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.act(i, cx))
+      .child(div().flex_none().child(INBOX[i.type]?.icon ?? "•"))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(i.text + (i.count > 1 ? ` (${i.count})` : "")))
+      .child(div().id(`x-${i.id}`).flex_none().px(4).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.saveInbox(dismiss(this.inbox, i.id), cx); }).child("×")))] : [];
     const group = (title, issues, extra) => (issues?.length ? [header(`${title} (${issues.length})`), ...issues.map((i) => item(i, extra?.(i)))] : []);
     const take = (issue) => div().id(`take-${issue.key}`).flex_none().px(6).rounded(4).border(1).border_color(t.border).text_size(11)
       .text_color(t.foreground).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); this.adopt(issue, cx); })
       .child(this.adopting.has(issue.key) ? "…" : "That's me");
-    return v_flex().size_full().bg(t.chrome).text_size(12.5)
+    return v_flex().id("mine").size_full().bg(t.chrome).text_size(12.5)
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (!box.length && e.key !== "escape") return;
+        if (e.key === "down") this.at = Math.min(this.at + 1, box.length - 1);
+        else if (e.key === "up") this.at = Math.max(this.at - 1, 0);
+        else if (e.key === "enter") this.act(box[this.at], cx);
+        else if (e.key === "delete" || e.key === "backspace" || e.key === "x") { if (box[this.at]) this.saveInbox(dismiss(this.inbox, box[this.at].id), cx); }
+        else if (e.key === "escape") this.handle.release();
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
       .child(div().px(16).py(8).flex_none().text_size(11.5).font_medium().text_color(t.dim).child("My issues"))
       .child(v_flex().id("mine-list").flex_1().min_h(0).px(8).overflow_y_scrollbar()
+        .children(inboxRows)
         .when(!d && !this.error, (el) => el.child(div().px(8).text_color(t.dim).child("Loading…")))
         .when(Boolean(this.error), (el) => el.child(div().px(8).text_color(t.blocked).child(this.error)))
         .when(Boolean(d), (el) => el
