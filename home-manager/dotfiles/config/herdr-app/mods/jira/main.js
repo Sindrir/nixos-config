@@ -2,7 +2,7 @@
 // issue makes a worktree from develop and a space with Claude Code on it.
 // props.part "mine" is the sidebar section (mine.js); props.key / props.view open the dialog there.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
 import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
 import { resume as resumeWork, work as workOf, worktreeFor } from "./herdr-work.js";
@@ -85,7 +85,10 @@ export default class Jira extends View {
     this.starting = null; // the issue whose start form is open
     this.busy = false;
     this.branch = InputState.new({ value: "", placeholder: "branch name" });
+    this.handle = cx.focus_handle();
+    this.list = ScrollHandle.new();
     if (checking()) return;
+    cx.timer.after(50, () => this.handle.focus());
     if (props()?.key) this.select({ key: props().key, summary: "", status: "", type: "", priority: "" }, cx);
     this.load(cx);
     cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) this.load(cx); });
@@ -162,6 +165,7 @@ export default class Jira extends View {
     this.startError = "";
     this.move = false;
     this.branch.set_value(branchFor(issue));
+    cx.timer.after(50, () => this.branch.focus()); // Enter starts, Esc cancels (keys())
     cx.notify();
     cx.spawn(async (cx) => {
       const local = new Set(spaces().filter((s) => !s.machine).flatMap((s) => s.tabs.map((tab) => tab.id)));
@@ -343,16 +347,55 @@ export default class Jira extends View {
       .child(div().text_color(t.foreground).child(issue.summary));
   }
 
+  // The detail's main button, also Enter: go to the agent, resume the worktree, or open the start form.
+  primaryAction() {
+    const issue = this.detail ?? this.selected;
+    if (!issue) return null;
+    const work = workOf(issue.key), worktree = this.worktree?.key === issue.key ? this.worktree.path : null;
+    const close = () => { if (props()?.overlay) closeOverlay(props().overlay); };
+    const kind = mainAction(work, worktree);
+    if (kind === "go") return { label: "Go to agent", run: () => { run(work.lead.status ? "agent.focus" : "pane.focus", { terminal: work.lead.address }); close(); } };
+    if (kind === "resume") return { label: "Resume", run: () => { resumeWork(issue.key, work.space, worktree); close(); } };
+    return { label: "Start", run: (cx) => { if (!this.busy) this.open(issue, cx); } };
+  }
+
+  step(by, cx) {
+    const list = this.issues ?? [];
+    if (!list.length) return;
+    const at = list.findIndex((i) => i.key === this.selected?.key);
+    const next = Math.max(0, Math.min(list.length - 1, (at < 0 ? 0 : at + by)));
+    if (list[next].key !== this.selected?.key) this.select(list[next], cx);
+    this.list.scroll_to_item(next);
+  }
+
+  // Keys while a form is open go to the form: Enter submits, Esc closes it, the rest is typing.
+  keys(e, cx) {
+    const k = e.key;
+    if (this.starting) {
+      if (k === "enter") this.start(cx);
+      else if (k === "escape" && !this.busy) { this.starting = null; this.handle.focus(); }
+      else return;
+    } else if (this.moving) {
+      if (k === "enter") this.confirmMove(cx);
+      else if (k === "escape" && !this.moveBusy) this.moving = null;
+      else return;
+    } else if (k === "down" || k === "j") this.step(1, cx);
+    else if (k === "up" || k === "k") this.step(-1, cx);
+    else if (k === "right" || k === "left") {
+      const at = VIEWS.indexOf(this.view);
+      this.show(VIEWS[(at + (k === "right" ? 1 : VIEWS.length - 1)) % VIEWS.length], cx);
+    } else if (/^[1-9]$/.test(k) && VIEWS[Number(k) - 1]) this.show(VIEWS[Number(k) - 1], cx);
+    else if (k === "enter") this.primaryAction()?.run(cx);
+    else if (k === "o" && this.selected) this.browser(this.selected, cx);
+    else if (k === "r") this.load(cx);
+    else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
   renderDetail({ space, agent, work }) {
     const t = theme(), { detail } = this, issue = detail ?? this.selected;
-    const worktree = this.worktree?.key === issue.key ? this.worktree.path : null;
-    const action = mainAction(work, worktree);
-    const close = () => { if (props()?.overlay) closeOverlay(props().overlay); };
-    const go = () => {
-      run(agent.status ? "agent.focus" : "pane.focus", { terminal: agent.address });
-      close();
-    };
-    const resume = () => { resumeWork(issue.key, space, worktree); close(); };
+    const primary = this.primaryAction();
     const text = (id, markdown) => TextView.markdown(id, markdown).raw_html(false).selectable(true);
     const moves = movesFor(issue);
     return v_flex().id(`detail-${issue.key}`).size_full().gap(12).pl(16).pr(12).overflow_y_scrollbar()
@@ -360,9 +403,7 @@ export default class Jira extends View {
         .child(this.badge(issue.status))
         .child(div().flex_1())
         .child(this.button("browser", "Open in Jira", (_e, cx) => this.browser(issue, cx)))
-        .child(action === "go" ? this.button("goto", "Go to agent", go, { primary: true })
-          : action === "resume" ? this.button("resume", "Resume", resume, { primary: true })
-          : this.button("start", "Start", (_e, cx) => { if (!this.busy) this.open(issue, cx); }, { primary: true })))
+        .child(this.button("primary", `${primary.label} ↵`, (_e, cx) => primary.run(cx), { primary: true })))
       .child(div().text_size(18).font_weight(700).text_color(t.foreground).child(`${issue.key}  ${issue.summary}`))
       .child(div().text_color(t.muted).child([issue.type, issue.priority,
         detail && (detail.assignee || "Unassigned"), detail && (detail.owners.length ? `Ansvarlig: ${detail.owners.join(", ")}` : "No owner"),
@@ -396,9 +437,15 @@ export default class Jira extends View {
     if (this.cleanup) return this.cleanup.render();
     const t = theme();
     const work = ({ key }) => { const w = workOf(key); return { space: w.space, agent: w.lead, work: w }; };
-    return v_flex().size_full().p(16).gap(10).bg(t.surface).text_size(13)
+    // In a dialog Herdr takes Esc and closes it; in a tab Esc reaches keys() and only cancels the form.
+    const esc = props()?.overlay ? "esc close" : "esc cancel";
+    const hint = this.starting ? `↵ start Claude · ${esc}`
+      : this.moving ? `↵ confirm the move · ${esc}`
+      : `↑↓ issue · ←→ or 1–${VIEWS.length} view · ↵ ${this.primaryAction()?.label.toLowerCase() ?? "open"} · o open in Jira · r refresh · esc close`;
+    return v_flex().id("jira").size_full().p(16).gap(10).bg(t.surface).text_size(13)
+      .track_focus(this.handle).on_key_down((e, cx) => this.keys(e, cx))
       .child(h_flex().gap(6).items_center()
-        .children(VIEWS.map((view) => this.button(`view-${view.id}`, view.label,
+        .children(VIEWS.map((view, n) => this.button(`view-${view.id}`, `${n + 1} ${view.label}`,
           (_e, cx) => this.show(view, cx), { selected: view === this.view })))
         .child(div().flex_1())
         .child(this.button("refresh", "Refresh", (_e, cx) => this.load(cx))))
@@ -407,11 +454,12 @@ export default class Jira extends View {
         .child(div().text_color(t.muted).child("acli must be installed and logged in: acli jira auth login --web"))))
       .child(h_flex().flex_1().min_h(0).items_start()
         // Sizes go on a box outside: the scrollbar wrapper applies them twice.
-        .child(div().w("40%").flex_none().h_full().border_r(1).border_color(t.border).child(v_flex().id("issues").size_full().pr(12).overflow_y_scrollbar()
+        .child(div().w("40%").flex_none().h_full().border_r(1).border_color(t.border).child(v_flex().id("issues").size_full().pr(12).overflow_y_scrollbar().track_scroll(this.list)
           .when(this.issues === null, (el) => el.child(div().text_color(t.muted).child("Loading…")))
           .when(this.issues?.length === 0 && !this.error, (el) => el.child(div().text_color(t.muted).child("No issues here.")))
           .children((this.issues ?? []).map((issue) => this.renderIssue(issue, work(issue))))
           .when(this.issues?.length === LIMIT, (el) => el.child(div().py(8).text_color(t.muted).child(`Showing the first ${LIMIT}.`)))))
-        .when(Boolean(this.selected), (el) => el.child(div().flex_1().min_w(0).h_full().child(this.renderDetail(work(this.selected))))));
+        .when(Boolean(this.selected), (el) => el.child(div().flex_1().min_w(0).h_full().child(this.renderDetail(work(this.selected))))))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(hint));
   }
 }
