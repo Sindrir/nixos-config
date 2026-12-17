@@ -71,8 +71,8 @@ in
           "archive"
           "unarchive"
           "clone"
-          "attachment"
-          "watcher"
+          "attachment delete"
+          "watcher remove"
         ];
         # Writing to someone else's issue needs the user's yes.
         ask = [ "Bash(tt --other:*)" ];
@@ -80,6 +80,7 @@ in
           "Bash(tt:*)"
           "Bash(acli jira workitem view:*)"
           "Bash(acli jira workitem search:*)"
+          "Bash(acli jira workitem attachment list:*)"
         ];
       };
     };
