@@ -20,7 +20,9 @@ end
 alias kubectl="kubecolor"
 function plaude --wraps=claude
     mkdir -p ~/.claude-personal
-    # Use a personal-specific settings file that excludes work-account OAuth MCPs.
+    # Use a personal-specific settings file without the work bits: the work-account
+    # Atlassian MCP, the Tekst team rules (dev-rules) and the Jira tooling (tt hook,
+    # tt/acli rules). acli is logged in to work Jira, so tt and acli are denied here.
     # Regenerated from ~/.claude/settings.json on every run so it never drifts
     # out of sync with the Nix-managed main profile (plugins, MCPs, etc).
     set personal_settings ~/.claude-personal/settings.json
@@ -28,6 +30,14 @@ function plaude --wraps=claude
 import json, sys
 d = json.load(open(\"$HOME/.claude/settings.json\"))
 d.setdefault('mcpServers', {}).pop('atlassian', None)
+d.setdefault('enabledPlugins', {})['dev-rules@tekst-claude-plugin'] = False
+hooks = d.get('hooks', {})
+hooks['SessionStart'] = [h for h in hooks.get('SessionStart', []) if not any(x.get('command') == 'tt link-session' for x in h.get('hooks', []))]
+perms = d.setdefault('permissions', {})
+jira = lambda r: r.startswith(('Bash(tt', 'Bash(acli'))
+for kind in ('allow', 'ask', 'deny'):
+    perms[kind] = [r for r in perms.get(kind, []) if not jira(r)]
+perms['deny'] += ['Bash(tt:*)', 'Bash(acli:*)']
 json.dump(d, sys.stdout, indent=2)
 " > $personal_settings
     set -x CLAUDE_CONFIG_DIR ~/.claude-personal
