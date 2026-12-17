@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   jiraMod = "${config.home.homeDirectory}/nixos-config/home-manager/dotfiles/config/herdr-app/mods/jira";
@@ -16,6 +16,15 @@ in
   };
 
   home = {
+    # Links Claude sessions started in a TT feature worktree to their Jira issue in Herdr.
+    # Appended, not set: settings arrays replace on merge and would drop other tools' SessionStart hooks.
+    activation.ttSessionHook = lib.hm.dag.entryAfter [ "herdrClaudeIntegration" ] ''
+      _settings="$HOME/.claude/settings.json"
+      ${pkgs.jq}/bin/jq '
+        if any(.hooks.SessionStart[]?.hooks[]?; .command == "tt link-session") then .
+        else .hooks.SessionStart += [{ hooks: [{ type: "command", command: "tt link-session", timeout: 3 }] }] end
+      ' "$_settings" > "$_settings.tmp" && mv "$_settings.tmp" "$_settings"
+    '';
     packages = [
       # Atlassian CLI (unfree), used by the Jira mod and tt
       pkgs.acli
