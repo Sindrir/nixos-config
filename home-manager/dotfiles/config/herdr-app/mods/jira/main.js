@@ -5,7 +5,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
 import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
-import { work as workOf, worktreeFor } from "./herdr-work.js";
+import { resume as resumeWork, work as workOf, worktreeFor } from "./herdr-work.js";
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
 import { Switcher } from "./switch.js";
@@ -346,13 +346,7 @@ export default class Jira extends View {
       run(agent.status ? "agent.focus" : "pane.focus", { terminal: agent.address });
       close();
     };
-    // claude --continue picks up the worktree's last conversation.
-    const resume = () => {
-      const argv = ["claude", "--continue"];
-      if (space) { run("space.select", { id: space.id }); run("tab.new", { space: space.id, folder: space.folder, argv, name: issue.key }); }
-      else run("space.new", { folder: worktree, tab: issue.key, argv });
-      close();
-    };
+    const resume = () => { resumeWork(issue.key, space, worktree); close(); };
     const text = (id, markdown) => TextView.markdown(id, markdown).raw_html(false).selectable(true);
     const moves = movesFor(issue);
     return v_flex().id(`detail-${issue.key}`).size_full().gap(12).pl(16).pr(12).overflow_y_scrollbar()

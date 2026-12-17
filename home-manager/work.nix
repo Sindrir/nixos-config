@@ -20,10 +20,12 @@ in
     # Appended, not set: settings arrays replace on merge and would drop other tools' SessionStart hooks.
     activation.ttSessionHook = lib.hm.dag.entryAfter [ "herdrClaudeIntegration" ] ''
       _settings="$HOME/.claude/settings.json"
-      ${pkgs.jq}/bin/jq '
-        if any(.hooks.SessionStart[]?.hooks[]?; .command == "tt link-session") then .
-        else .hooks.SessionStart += [{ hooks: [{ type: "command", command: "tt link-session", timeout: 3 }] }] end
-      ' "$_settings" > "$_settings.tmp" && mv "$_settings.tmp" "$_settings"
+      if [[ -f "$_settings" && ! -v DRY_RUN ]]; then
+        if ${pkgs.jq}/bin/jq '
+          .hooks.SessionStart = ((.hooks.SessionStart // []) | map(select(all(.hooks[]?; .command != "tt link-session"))))
+            + [{ hooks: [{ type: "command", command: "tt link-session", timeout: 10 }] }]
+        ' "$_settings" > "$_settings.tmp"; then mv "$_settings.tmp" "$_settings"; else rm -f "$_settings.tmp"; fi
+      fi
     '';
     packages = [
       # Atlassian CLI (unfree), used by the Jira mod and tt

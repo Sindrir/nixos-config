@@ -65,10 +65,12 @@ const commands = {
     try {
       const terminal = process.env.HC_TERMINAL_ID ?? null;
       if (!terminal) return "";
+      // Cheap first: one git call and one `hc get`; all terminals are read only when there is a key to link.
       const branch = (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
-      const terms = await herdrTerms();
-      if (!terms) return "";
-      const plan = linkSessionPlan({ branch, terminal, current: terms.find((t) => t.address === terminal)?.key ?? null });
+      if (!linkSessionPlan({ branch, terminal, current: null })) return "";
+      const self = await exec("hc", ["get", terminal]);
+      if (self.code !== 0) return "";
+      const plan = linkSessionPlan({ branch, terminal, current: ttTerm(JSON.parse(self.stdout)).key });
       if (!plan) return "";
       if ((await exec("hc", ["label", terminal, `jira.key=${plan.key}`])).code !== 0) return "";
       const w = workFor(plan.key, (await herdrTerms()) ?? [], []);

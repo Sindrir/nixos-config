@@ -1,5 +1,5 @@
 // Herdr's view of an issue's terminals, for the mod. tt builds the same Terms from `hc get`.
-import { agents, exec, spaces, terminals } from "herdr";
+import { agents, exec, run, spaces, terminals } from "herdr";
 import { cleanupCheck, mentions, workFor } from "./lib.js";
 
 export function liveTerms() {
@@ -35,4 +35,11 @@ export async function cleanupProblem(folder) {
     const ahead = !count ? 0 : count.code === 0 && count.stdout.trim() ? Number(count.stdout.trim()) : NaN;
     return cleanupCheck({ status: status.stdout, upstream: upstream.code === 0 ? upstream.stdout.trim() : "", ahead });
   } catch (e) { return String(e?.message ?? e); }
+}
+
+// claude --continue picks up the worktree's last conversation: in the issue's space if there is one.
+export function resume(key, space, worktree) {
+  const argv = ["claude", "--continue"];
+  if (space) { run("space.select", { id: space.id }); run("tab.new", { space: space.id, folder: space.folder, argv, name: key }); }
+  else run("space.new", { folder: worktree, tab: key, argv });
 }

@@ -1,11 +1,11 @@
 // Ctrl+Shift+J (props.switcher): inbox first, then my issues; type to filter (a TT search when nothing
-// local matches), ↑/↓, Enter = go to the agent or open the issue, Tab = open in the dialog, Esc = close.
+// local matches), ↑/↓, Enter = go to the agent, resume, or open the issue to start, Tab = open in the dialog, Esc = close.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { closeOverlay, exec, openOverlay, props, run, shared, theme } from "herdr";
 import { INBOX, mainAction, searchJql, statusColor } from "./lib.js";
 import { jira } from "./jira.js";
-import { work } from "./herdr-work.js";
+import { resume, work, worktreeFor } from "./herdr-work.js";
 
 const DIALOG = { mod: "jira", kind: "dialog", width: 1400, height: 0.85 };
 
@@ -49,14 +49,20 @@ export class Switcher {
     });
   }
 
-  go(row, tab) {
+  go(row, tab, cx) {
     closeOverlay(props().overlay);
     if (!row) return;
     if (tab) return openOverlay({ ...DIALOG, props: { key: row.key } });
     if (row.kind === "inbox") return run("jira.inbox"); // the inbox runs the item's action on Enter
     const w = work(row.key);
-    if (mainAction(w, null) === "go") return run(w.lead.status ? "agent.focus" : "pane.focus", { terminal: w.lead.address });
-    openOverlay({ ...DIALOG, props: { key: row.key } }); // Resume and Start live in the dialog
+    if (w.lead) return run(w.lead.status ? "agent.focus" : "pane.focus", { terminal: w.lead.address });
+    if (w.space) return resume(row.key, w.space, null);
+    // A worktree without a space resumes too; Start (repo and branch to pick) lives in the dialog.
+    cx.spawn(async () => {
+      const worktree = await worktreeFor(row.key, localStorage.getItem("repo")).catch(() => null);
+      if (mainAction(w, worktree) === "resume") resume(row.key, null, worktree);
+      else openOverlay({ ...DIALOG, props: { key: row.key } });
+    });
   }
 
   render() {
@@ -66,8 +72,8 @@ export class Switcher {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = Math.min(this.at + 1, rows.length - 1);
         else if (e.key === "up") this.at = Math.max(this.at - 1, 0);
-        else if (e.key === "enter") this.go(rows[this.at], false);
-        else if (e.key === "tab") this.go(rows[this.at], true);
+        else if (e.key === "enter") this.go(rows[this.at], false, cx);
+        else if (e.key === "tab") this.go(rows[this.at], true, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
@@ -79,7 +85,7 @@ export class Switcher {
         .children(rows.map((r, n) => {
           const w = work(r.key);
           return h_flex().id(`sw-${n}-${r.key}`).flex_none().px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
-            .when(n === this.at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_click(() => this.go(r, false))
+            .when(n === this.at, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.go(r, false, cx))
             .child(div().size(7).rounded(4).flex_none().bg(r.status ? statusColor(r.status) : t.dim))
             .child(div().flex_none().text_color(t.accent).child(r.key))
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.text))

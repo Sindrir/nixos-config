@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, hc, home, nextCommand, notify, openOverlay, readTextFile, run, setShared, shared, theme, watchFolder, window, writeTextFile } from "herdr";
-import { INBOX, JQL, agentInbox, serial, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
+import { INBOX, JQL, agentInbox, pruneInbox, serial, unionInbox, dismiss, groupMine, isOpenBlocker, mergeInbox, newLogLines, parseInbox, pollEvents, pollInbox, sendFrame, statusColor, unblock } from "./lib.js";
 import { jira } from "./jira.js";
 import { cleanupProblem, work } from "./herdr-work.js";
 
@@ -23,7 +23,8 @@ export class Mine {
     this.at = 0;
     this.handle = cx.focus_handle();
     if (checking()) return;
-    cx.spawn(async (cx) => { this.inbox = parseInbox(await readTextFile(INBOX_FILE)); setShared("jira.inbox", this.inbox); cx.notify(); });
+    // Merge, don't replace: items may have arrived while the file was read.
+    cx.spawn(async (cx) => { this.inbox = unionInbox(parseInbox(await readTextFile(INBOX_FILE)), this.inbox); setShared("jira.inbox", this.inbox); cx.notify(); });
     cx.timer.every(5_000, (cx) => this.tickAgents(cx));
     // Key commands for this mod ("<mod>:<command>" in keys.json, or a toast's action).
     cx.spawn(async (cx) => {
@@ -74,6 +75,8 @@ export class Mine {
         const stuckKeys = stuck.map((i) => i.key);
         this.addInbox(pollInbox({ prev, next: snapshot, me, unblocked: unblocked.events, stuck: stuckKeys, stuckBefore: shared("jira.stuck") ?? stuckKeys }), cx);
         setShared("jira.stuck", stuckKeys);
+        const pruned = pruneInbox(this.inbox, new Set(mine.map((i) => i.key)));
+        if (JSON.stringify(pruned) !== JSON.stringify(this.inbox)) this.saveInbox(pruned, cx);
         const blocked = new Set(Object.keys(unblocked.blockedBy));
         this.data = { ...groupMine(mine, { stuck, blocked }), ownerless, release };
         setShared("jira.mine", this.data);
@@ -122,11 +125,14 @@ export class Mine {
     if (kind === "focus") return w.lead ? run("agent.focus", { terminal: w.lead.address }) : open();
     if (kind === "open" || (kind === "send" && !w.lead)) return open();
     if (kind === "send") {
+      // hc send won't type into a blocked agent; it is waiting on you, so say that.
+      if (w.lead.status === "blocked") return notify({ title: `${item.key}: the agent is waiting for you`, body: "Answer it first, then send the update again.", level: "warning" });
       cx.spawn(async (cx) => {
         let text = item.text;
         if (item.type !== "unblocked") {
           const detail = await jira(exec, (ms) => cx.sleep(ms)).view(item.key).catch(() => null);
-          const comments = detail?.comments.slice(0, Math.max(item.count, 1)).map((c) => `${c.author}: ${c.body}`).join("\n\n");
+          const me = shared("jira.me");
+          const comments = detail?.comments.filter((c) => !me || c.authorId !== me).slice(0, Math.max(item.count, 1)).map((c) => `${c.author}: ${c.body}`).join("\n\n");
           if (comments) text += `. Latest comments:\n${comments}`;
         } else text += ": you can continue.";
         const r = await hc(["send", w.lead.address, sendFrame(item.key, text)]);
