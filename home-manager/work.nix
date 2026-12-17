@@ -1,5 +1,8 @@
 { config, pkgs, ... }:
 
+let
+  jiraMod = "${config.home.homeDirectory}/nixos-config/home-manager/dotfiles/config/herdr-app/mods/jira";
+in
 {
   # Kept after removing the GitHub MCP server; nothing reads these secrets now.
   sops = {
@@ -13,10 +16,14 @@
   };
 
   home = {
-    # Atlassian CLI (unfree), used by the Jira mod below
-    packages = [ pkgs.acli ];
+    packages = [
+      # Atlassian CLI (unfree), used by the Jira mod and tt
+      pkgs.acli
+      # Runs the repo copy, so edits to tt.js apply without a rebuild
+      (pkgs.writeShellScriptBin "tt" ''exec ${pkgs.nodejs_24}/bin/node "${jiraMod}/tt.js" "$@"'')
+    ];
     file.".config/herdr-app/mods/jira" = {
-      source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/nixos-config/home-manager/dotfiles/config/herdr-app/mods/jira";
+      source = config.lib.file.mkOutOfStoreSymlink jiraMod;
       force = true;
     };
   };
