@@ -200,6 +200,15 @@ in
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/layouts/work.json";
         force = true;
       };
+      # Herdr writes these through the link (checked: a zoom change lands in the repo copy).
+      ".config/herdr-app/keys.json" = {
+        source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/keys.json";
+        force = true;
+      };
+      ".config/herdr-app/settings.json" = {
+        source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/settings.json";
+        force = true;
+      };
       ".config/herdr-app/mods/claude-cache" = {
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/mods/claude-cache";
         force = true;
