@@ -22,9 +22,13 @@ in
       # Runs the repo copy, so edits to tt.js apply without a rebuild
       (pkgs.writeShellScriptBin "tt" ''exec ${pkgs.nodejs_24}/bin/node "${jiraMod}/tt.js" "$@"'')
     ];
-    file.".config/herdr-app/mods/jira" = {
-      source = config.lib.file.mkOutOfStoreSymlink jiraMod;
-      force = true;
+    file = {
+      ".config/herdr-app/mods/jira" = {
+        source = config.lib.file.mkOutOfStoreSymlink jiraMod;
+        force = true;
+      };
+      ".claude/skills/jira".source = config.lib.file.mkOutOfStoreSymlink
+        "${config.home.homeDirectory}/nixos-config/home-manager/dotfiles/config/claude-skills/jira";
     };
   };
 

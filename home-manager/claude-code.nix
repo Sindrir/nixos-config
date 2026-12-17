@@ -47,16 +47,38 @@ in
         # an expiring prompt cache, and labels the Herdr terminal for its claude-cache mod.
         CLAUDE_CODE_PLUGIN_DIRS = "${dotfiles}/config/claude-mods/context-alarm";
       };
-      # Keep local secrets out of context. Covers the built-in file tools and IDE
-      # open-file/selection context; the secret-guard plugin covers Bash and code execution.
-      permissions.deny = map (p: "Read(**/${p})") [
-        ".env"
-        ".env.*"
-        "application-local.*"
-        "application-*-local.*"
-        "*.pem"
-        "*.key"
-      ];
+      permissions = {
+        # Keep local secrets out of context. Covers the built-in file tools and IDE
+        # open-file/selection context; the secret-guard plugin covers Bash and code execution.
+        deny = map (p: "Read(**/${p})") [
+          ".env"
+          ".env.*"
+          "application-local.*"
+          "application-*-local.*"
+          "*.pem"
+          "*.key"
+        ]
+        # Jira writes go through tt, which applies the team's flow and ownership rules.
+        ++ map (c: "Bash(acli jira workitem ${c}:*)") [
+          "transition"
+          "edit"
+          "assign"
+          "comment"
+          "link"
+          "create"
+          "create-bulk"
+          "delete"
+          "archive"
+          "clone"
+        ];
+        # Writing to someone else's issue needs the user's yes.
+        ask = [ "Bash(tt --other:*)" ];
+        allow = [
+          "Bash(tt:*)"
+          "Bash(acli jira workitem view:*)"
+          "Bash(acli jira workitem search:*)"
+        ];
+      };
     };
 
     marketplaces = {
