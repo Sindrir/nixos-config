@@ -66,6 +66,7 @@ in
       steam-run
       jcode
       herdr
+      herdr-desktop
       orca-ide
       distrobox
       distrobox-tui
@@ -192,6 +193,16 @@ in
       ".config/helix" = {
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/helix";
         recursive = true;
+      };
+      # Per item: Herdr writes its own files beside these. Forced, since the links may exist already.
+      # Herdr doesn't notice edits behind a link: `touch -h` the link in ~/.config/herdr-app to reload.
+      ".config/herdr-app/layouts/work.json" = {
+        source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/layouts/work.json";
+        force = true;
+      };
+      ".config/herdr-app/mods/claude-cache" = {
+        source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/mods/claude-cache";
+        force = true;
       };
       ".config/starship.toml" = {
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/starship/starship.toml";

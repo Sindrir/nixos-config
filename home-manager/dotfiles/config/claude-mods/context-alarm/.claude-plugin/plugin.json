@@ -1,0 +1,1 @@
+{ "name": "context-alarm", "version": "0.1.0", "description": "Warns when the context is large and before the prompt cache expires", "types": "./types/index.d.ts" }

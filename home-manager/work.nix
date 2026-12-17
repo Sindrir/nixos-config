@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 {
   # Kept after removing the GitHub MCP server; nothing reads these secrets now.
@@ -9,6 +9,15 @@
       github_app_id = { };
       github_app_installation_id = { };
       github_app_private_key = { };
+    };
+  };
+
+  home = {
+    # Atlassian CLI (unfree), used by the Jira mod below
+    packages = [ pkgs.acli ];
+    file.".config/herdr-app/mods/jira" = {
+      source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/nixos-config/home-manager/dotfiles/config/herdr-app/mods/jira";
+      force = true;
     };
   };
 

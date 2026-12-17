@@ -43,6 +43,9 @@ in
       env = {
         PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
         PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+        # Own mod, loaded straight from this repo: warns about large context and
+        # an expiring prompt cache, and labels the Herdr terminal for its claude-cache mod.
+        CLAUDE_CODE_PLUGIN_DIRS = "${dotfiles}/config/claude-mods/context-alarm";
       };
       # Keep local secrets out of context. Covers the built-in file tools and IDE
       # open-file/selection context; the secret-guard plugin covers Bash and code execution.
