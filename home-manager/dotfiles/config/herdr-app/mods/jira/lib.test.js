@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox, cleanupChecks, direction } from "./lib.js";
+import { parseIssues, parseDetail, byStatus, toMarkdown, branchFor, mentions, existingBranch, movesFor, findMove, resolvesBlock, ownership, keyIn, asKey, parseArgs, linkArgs, searchJql, groupMine, JQL, VIEWS, contextOf, formatContext, isOpenBlocker, pollEvents, unblock, newLogLines, workFor, startWorkPlan, ttTerm, pollInbox, agentInbox, mergeInbox, dismiss, parseInbox, sendFrame, linkSessionPlan, mainAction, cleanupCheck, serial, unionInbox, pruneInbox, cleanupChecks, direction } from "./lib.js";
 
 const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
@@ -397,4 +397,11 @@ test("direction: arrows always, hjkl when not typing, ctrl+j/k/n/p while typing"
   assert.equal(direction(key("x")), null);
   assert.deepEqual(["down", "up"].map((k) => direction(key(k, true), { typing: true })), ["down", "up"]);
   assert.deepEqual(["down", "up"].map((k) => direction(key(k, true))), ["down", "up"]);
+});
+
+test("finds the issue's existing branch, local before origin", () => {
+  const refs = ["refs/remotes/origin/HEAD", "refs/remotes/origin/feat/new-TT-12", "refs/heads/feat/x-TT-123", "refs/heads/fix/old-TT-12"];
+  assert.equal(existingBranch(refs, "TT-12"), "fix/old-TT-12");
+  assert.equal(existingBranch(refs.slice(0, 3), "TT-12"), "feat/new-TT-12");
+  assert.equal(existingBranch(refs.slice(2, 3), "TT-12"), null);
 });

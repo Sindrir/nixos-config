@@ -1,6 +1,7 @@
 // Herdr's view of an issue's terminals, for the mod. tt builds the same Terms from `hc get`.
-import { agents, exec, run, spaces, terminals } from "herdr";
-import { mentions, workFor } from "./lib.js";
+import { agents, appHome, exec, home, readTextFile, run, spaces, terminals } from "herdr";
+import { exists, readdir } from "fs/promises";
+import { existingBranch, mentions, workFor } from "./lib.js";
 
 export function liveTerms() {
   const status = new Map(agents().map((a) => [a.address, a]));
@@ -14,16 +15,36 @@ export const work = (key) => workFor(key, liveTerms(), spaceList());
 
 const git = (dir, args) => exec("git", ["-C", dir, ...args]);
 
-// A worktree of the repo whose branch has the key, else null.
+export async function worktreeRoot() {
+  const raw = await readTextFile(`${appHome()}/settings.json`);
+  const directory = JSON.parse(raw ?? "{}").worktrees?.directory ?? "~/.herdr/worktrees";
+  return directory.replace(/^~(?=\/|$)/, home()).replace(/\/+$/, "");
+}
+
+const dirs = (path) => readdir(path, { withFileTypes: true }).then((d) => d.filter((e) => e.isDirectory()).map((e) => `${path}/${e.name}`), () => []);
+
+// A worktree whose branch has the key, else null: in the repo, else any Herdr made (<root>/<repo>/<branch>).
 export async function worktreeFor(key, repo) {
-  if (!repo) return null;
-  const r = await git(repo, ["worktree", "list", "--porcelain"]);
-  if (r.code !== 0) return null;
-  for (const block of r.stdout.split("\n\n")) {
+  const r = repo ? await git(repo, ["worktree", "list", "--porcelain"]) : null;
+  for (const block of r?.code === 0 ? r.stdout.split("\n\n") : []) {
     const path = block.match(/^worktree (.+)$/m)?.[1], branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1];
     if (path && mentions(branch, key)) return path;
   }
-  return null;
+  const made = (await Promise.all((await dirs(await worktreeRoot())).map(dirs))).flat();
+  return made.find((path) => mentions(path.split("/").at(-1), key)) ?? null;
+}
+
+// The known repos, and repos next to them (same parent folder), that have a branch for the key.
+export async function reposWithBranch(key, known) {
+  const siblings = (await Promise.all([...new Set(known.map((r) => r.replace(/\/[^/]+$/, "")))].map(dirs))).flat();
+  // Its own .git: git -C on a plain folder inside another repo would answer for that repo.
+  const repos = (await Promise.all(siblings.map(async (d) => ((await exists(`${d}/.git`).catch(() => false)) ? d : null)))).filter(Boolean);
+  const candidates = [...new Set([...known, ...repos])];
+  const hits = await Promise.all(candidates.map(async (repo) => {
+    const r = await git(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]).catch(() => null);
+    return r?.code === 0 && existingBranch(r.stdout.split("\n"), key) ? repo : null;
+  }));
+  return hits.filter(Boolean);
 }
 
 // What the cleanup dialog shows and checks. Fails closed: unreadable git state throws, a failed count is NaN.

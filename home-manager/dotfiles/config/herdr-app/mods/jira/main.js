@@ -3,9 +3,9 @@
 // props.part "mine" is the sidebar section (mine.js); props.key / props.view open the dialog there.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle, TextView } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, home, notify, panes, pickFolder, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
-import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, direction, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
-import { resume as resumeWork, work as workOf, worktreeFor } from "./herdr-work.js";
+import { checking, closeOverlay, exec, notify, panes, pickFolder, props, run, setShared, shared, spaces, theme, window } from "herdr";
+import { IN_PROGRESS, READY, VIEWS, branchFor, byStatus, existingBranch, direction, mainAction, movesFor, statusColor, taskFor } from "./lib.js";
+import { reposWithBranch, resume as resumeWork, work as workOf, worktreeFor, worktreeRoot } from "./herdr-work.js";
 import { jira } from "./jira.js";
 import { Mine } from "./mine.js";
 import { Switcher } from "./switch.js";
@@ -27,12 +27,6 @@ async function mainCheckout(folder) {
   return r.ok ? r.out.replace(/\/\.git$/, "") : null;
 }
 
-async function worktreeRoot() {
-  const raw = await readTextFile(`${appHome()}/settings.json`);
-  const directory = JSON.parse(raw ?? "{}").worktrees?.directory ?? "~/.herdr/worktrees";
-  return directory.replace(/^~(?=\/|$)/, home()).replace(/\/+$/, "");
-}
-
 // New work branches from develop, or the default branch in repos without one.
 async function baseBranch(repo) {
   for (const ref of ["origin/develop", "origin/HEAD"]) {
@@ -49,7 +43,11 @@ async function addWorktree(repo, branch) {
     const fetched = await git(repo, ["fetch", "origin"], 120_000);
     if (!fetched.ok) throw new Error(`git fetch failed: ${fetched.err}`);
   }
-  const args = exists ? [path, branch] : ["--no-track", "-b", branch, path, await baseBranch(repo)];
+  // A branch only on GitHub (pushed from another machine, or a local one deleted) continues from there.
+  const remote = !exists && (await git(repo, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`])).ok;
+  const args = exists ? [path, branch]
+    : remote ? ["--track", "-b", branch, path, `origin/${branch}`]
+    : ["--no-track", "-b", branch, path, await baseBranch(repo)];
   const added = await git(repo, ["worktree", "add", ...args], 600_000);
   if (!added.ok) throw new Error(added.err || "git worktree add failed.");
   return path;
@@ -164,7 +162,9 @@ export default class Jira extends View {
     this.starting = issue;
     this.startError = "";
     this.move = false;
-    this.branch.set_value(branchFor(issue));
+    this.suggested = branchFor(issue);
+    this.existing = null; // { where, ahead, subject, when } of the issue's earlier branch
+    this.branch.set_value(this.suggested);
     cx.timer.after(50, () => this.branch.focus()); // Enter starts, Esc cancels (keys())
     cx.notify();
     cx.spawn(async (cx) => {
@@ -174,6 +174,42 @@ export default class Jira extends View {
       const found = await Promise.all([...(last ? [last] : []), ...folders].map((f) => mainCheckout(f).catch(() => null)));
       this.repos = [...new Set([...found.filter(Boolean), ...this.repos])];
       this.repo ??= this.repos[0];
+      this.hits = new Set();
+      cx.notify();
+      this.suggest(cx);
+      // The issue's earlier work may be in a repo not open anywhere: those go first, and one is picked
+      // unless the user picked a repo meanwhile.
+      const picked = this.repo;
+      const hits = await reposWithBranch(issue.key, this.repos).catch(() => []);
+      if (issue !== this.starting || !hits.length) return;
+      this.hits = new Set(hits);
+      this.repos = [...new Set([...hits, ...this.repos])];
+      if (this.repo === picked && !this.hits.has(picked)) { this.repo = hits[0]; this.suggest(cx); }
+      cx.notify();
+    });
+  }
+
+  // Earlier work on the issue in the chosen repo: its branch replaces the new name, unless that was edited.
+  suggest(cx) {
+    const { starting: issue, repo } = this;
+    if (!issue || !repo) return;
+    cx.spawn(async (cx) => {
+      const refs = await git(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]);
+      const lines = refs.ok ? refs.out.split("\n") : [];
+      const found = existingBranch(lines, issue.key);
+      let existing = null;
+      if (found) {
+        const local = lines.includes(`refs/heads/${found}`);
+        const ref = local ? found : `origin/${found}`;
+        const [ahead, last] = await Promise.all([
+          git(repo, ["rev-list", "--count", `${await baseBranch(repo)}..${ref}`]), git(repo, ["log", "-1", "--format=%s%n%cr", ref])]);
+        const [subject, when] = last.ok ? last.out.split("\n") : [];
+        existing = { where: local ? "local" : "on GitHub", ahead: ahead.ok ? Number(ahead.out) : null, subject, when };
+      }
+      if (issue !== this.starting || repo !== this.repo || this.branch.value().trim() !== this.suggested) return;
+      this.suggested = found ?? branchFor(issue);
+      this.existing = existing;
+      this.branch.set_value(this.suggested);
       cx.notify();
     });
   }
@@ -188,6 +224,7 @@ export default class Jira extends View {
         this.repos = [...new Set([repo, ...this.repos])];
         this.repo = repo;
         this.startError = "";
+        this.suggest(cx);
       } catch (e) { this.startError = message(e); }
       cx.notify();
     });
@@ -267,20 +304,27 @@ export default class Jira extends View {
 
   renderStart(issue) {
     const t = theme();
+    const e = this.branch.value().trim() === this.suggested ? this.existing : null;
+    const work = e && [e.ahead == null ? null : `${e.ahead} commit${e.ahead === 1 ? "" : "s"} ahead of the base branch`,
+      e.subject && `last: "${e.subject}" ${e.when}`].filter(Boolean).join(" · ");
     return v_flex().gap(8).p(10).rounded(6).bg(t.raised)
       .child(h_flex().gap(6).flex_wrap().items_center()
         .child(div().text_color(t.muted).child("Repository"))
-        .children(this.repos.map((repo) => this.button(`repo-${repo}`, repo.split("/").at(-1),
-          (_e, cx) => { this.repo = repo; cx.notify(); }, { selected: repo === this.repo })))
+        .children(this.repos.map((repo) => this.button(`repo-${repo}`, `${this.hits?.has(repo) ? "● " : ""}${repo.split("/").at(-1)}`,
+          (_e, cx) => { this.repo = repo; this.suggest(cx); cx.notify(); }, { selected: repo === this.repo })))
         .child(this.button("browse", "Other…", (_e, cx) => this.browse(cx))))
+      .when(Boolean(e), (el) => el.child(v_flex().gap(2).p(8).rounded(6).border_l(3).border_color(t.accent).bg(t.selected)
+        .child(div().font_weight(700).text_color(t.foreground).child(`Found earlier work: existing branch (${e.where})`))
+        .when(Boolean(work), (el) => el.child(div().text_color(t.muted).child(work)))
+        .child(div().text_color(t.muted).child("Starting continues this branch. Edit the name below to branch fresh instead."))))
       .child(Input.new(this.branch).h(30).px(8).items_center().rounded(6).border(1)
-        .border_color(t.input).bg(t.background).text_color(t.foreground))
+        .border_color(e ? t.accent : t.input).bg(t.background).text_color(t.foreground))
       .when(issue.status === READY, (el) => el.child(h_flex().child(this.button("move",
         `${this.move ? "☑" : "☐"} Assign to me and move to ${IN_PROGRESS}`,
         (_e, cx) => { this.move = !this.move; cx.notify(); }, { selected: this.move }))))
       .when(Boolean(this.startError), (el) => el.child(div().text_color(t.blocked).child(this.startError)))
       .child(h_flex().gap(6)
-        .child(this.button("go", this.busy ? "Starting…" : this.repo ? "Start Claude" : "Choose a repository first",
+        .child(this.button("go", this.busy ? "Starting…" : !this.repo ? "Choose a repository first" : e ? "Continue on existing branch" : "Start Claude",
           (_e, cx) => this.start(cx), { primary: Boolean(this.repo) && !this.busy }))
         .child(this.button("cancel", "Cancel", (_e, cx) => { if (!this.busy) this.starting = null; cx.notify(); })));
   }
