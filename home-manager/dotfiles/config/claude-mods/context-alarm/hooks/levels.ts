@@ -34,6 +34,17 @@ export function cacheAlarm(cache: SessionPromptCache | undefined, now: number): 
   return { level: left <= ttl / 20 ? 'alarm' : 'warn', text: `Cache expires in ${time} (${k(tokens)} tokens): reply or /compact before then` }
 }
 
+// Always on, so clients without Herdr's mods (the phone) still see both.
+export function statusText({ tokens = 0, window }: SessionContextUsage, cache: SessionPromptCache | undefined, now: number): string {
+  // Short: a phone terminal is about 45 columns.
+  const parts = [`ctx ${k(tokens)}/${k(window)}`]
+  if (cache?.expiresAt !== undefined) {
+    const left = cache.expiresAt - now
+    parts.push(left <= 0 ? 'cache expired' : `cache ${left > 60_000 ? `${Math.ceil(left / 60_000)}m` : '<1m'}`)
+  }
+  return parts.join(' · ')
+}
+
 // What Herdr's claude-cache mod reads: expiresAt,ttlMs,tokens,contextLevel. Empty removes the label.
 export function cacheLabel(cache: SessionPromptCache | undefined, context: Alarm): string {
   const tokens = cache?.recacheTokens ?? 0

@@ -3,6 +3,6 @@ export type Alarm = { level: Level; text: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'context-alarm': { alarms: { cache: Alarm; context: Alarm } }
+    'context-alarm': { alarms: { cache: Alarm; context: Alarm; status?: string } }
   }
 }
