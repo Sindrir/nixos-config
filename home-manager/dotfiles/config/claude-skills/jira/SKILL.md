@@ -5,8 +5,14 @@ description: Work with Jira issues in the TT space through the `tt` CLI. Use whe
 
 # Jira (TT) through `tt`
 
-`tt` follows the team's flow and ownership rules. Use it for every Jira read and write;
-raw `acli` writes are blocked.
+`tt` follows the team's flow and ownership rules, and logs what it does for Herdr (the
+user's inbox and toasts). Use it for what it covers: starting work, comments, moves, links
+and new issues. Raw `acli` writes are blocked.
+
+The Atlassian MCP is still available: use it for anything `tt` doesn't do, such as editing
+an issue's fields or description, searches `tt search` can't express, attachments and
+Confluence. Its writes skip Herdr's log, so prefer `tt` when both can do it, and follow the
+same rules below.
 
 ## Working on an issue
 
