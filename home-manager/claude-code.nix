@@ -43,9 +43,13 @@ in
       env = {
         PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
         PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-        # Own mod, loaded straight from this repo: warns about large context and
-        # an expiring prompt cache, and labels the Herdr terminal for its claude-cache mod.
-        CLAUDE_CODE_PLUGIN_DIRS = "${dotfiles}/config/claude-mods/context-alarm";
+        # Own mods, loaded straight from this repo. context-alarm warns about large
+        # context and an expiring prompt cache, and labels the Herdr terminal for its
+        # claude-cache mod. jira-links makes TT keys in replies links (needs acli's login).
+        CLAUDE_CODE_PLUGIN_DIRS = lib.concatMapStringsSep ":" (m: "${dotfiles}/config/claude-mods/${m}") [
+          "context-alarm"
+          "jira-links"
+        ];
       };
       permissions = {
         # Keep local secrets out of context. Covers the built-in file tools and IDE

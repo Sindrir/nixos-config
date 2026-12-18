@@ -1,0 +1,1 @@
+{ "name": "jira-links", "version": "0.1.0", "description": "Makes TT issue keys in Claude's replies links to the issue in Jira" }
