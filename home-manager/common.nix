@@ -67,6 +67,7 @@ in
       jcode
       herdr
       herdr-desktop
+      herdr-core # on PATH so the phone app can find it over SSH
       orca-ide
       distrobox
       distrobox-tui

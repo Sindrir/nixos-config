@@ -31,27 +31,40 @@ in
   # Cosmic Desktop Environment enabled via imported module.
 
   # Enable system76-power with automatic power profile switching
-  services.system76-power = {
-    enable = true;
-    acProfile = "performance"; # Use performance mode when plugged in
-    batteryProfile = "battery"; # Use battery mode when on battery
-
-    # Runtime power management - dynamically power off GPU without reboots
-    runtimePowerManagement = {
+  services = {
+    system76-power = {
       enable = true;
-      nvidiaBusId = "0000:01:00.0"; # Your NVIDIA GPU PCI bus ID
-      suspendOnBattery = true; # Automatically power off GPU when on battery
+      acProfile = "performance"; # Use performance mode when plugged in
+      batteryProfile = "battery"; # Use battery mode when on battery
+
+      # Runtime power management - dynamically power off GPU without reboots
+      runtimePowerManagement = {
+        enable = true;
+        nvidiaBusId = "0000:01:00.0"; # Your NVIDIA GPU PCI bus ID
+        suspendOnBattery = true; # Automatically power off GPU when on battery
+      };
+
+      # GPU switching configuration (requires reboot - DISABLED in favor of runtime PM)
+      gpuSwitching = {
+        enable = false; # Disabled - using runtime PM instead for instant switching
+        # When disabled, system stays in hybrid mode permanently
+        # Runtime PM controls actual GPU power state dynamically
+      };
     };
 
-    # GPU switching configuration (requires reboot - DISABLED in favor of runtime PM)
-    gpuSwitching = {
-      enable = false; # Disabled - using runtime PM instead for instant switching
-      # When disabled, system stays in hybrid mode permanently
-      # Runtime PM controls actual GPU power state dynamically
+    xserver.videoDrivers = [ "nvidia" ];
+
+    # SSH for Herdr on the phone; reachable only over Tailscale, keys only.
+    openssh = {
+      enable = true;
+      openFirewall = false;
+      settings = {
+        PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
+        PermitRootLogin = "no";
+      };
     };
   };
-
-  services.xserver.videoDrivers = [ "nvidia" ];
   hardware = {
     nvidia = {
       modesetting.enable = true;
@@ -103,8 +116,7 @@ in
 
 
 
-  # Enable the OpenSSH daemon.
-  # services.openssh.enable = true;
+  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 22 ];
 
   # Open ports in the firewall.
   # networking.firewall.allowedTCPPorts = [ ... ];
