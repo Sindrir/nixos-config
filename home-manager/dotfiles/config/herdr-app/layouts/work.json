@@ -473,5 +473,6 @@
     16
   ],
   "preview": "mods/sheet-tabs/preview.svg",
-  "title": "Work"
+  "title": "Work",
+  "toast": "toast-cosmic"
 }

@@ -214,6 +214,11 @@ in
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/mods/claude-cache";
         force = true;
       };
+      # Chosen by work.json's root "toast": Herdr's toasts, also sent to COSMIC with notify-send.
+      ".config/herdr-app/mods/toast-cosmic" = {
+        source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/herdr-app/mods/toast-cosmic";
+        force = true;
+      };
       ".config/starship.toml" = {
         source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/starship/starship.toml";
       };
