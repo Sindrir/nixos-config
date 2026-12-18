@@ -55,8 +55,9 @@ export function jira(exec, sleep) {
     link: (outward, inward, type) => workitem("link", "create", "--out", inward, "--in", outward, "--type", type, "--yes"),
     web: (key) => workitem("view", key, "--web"),
 
-    async create({ type, summary, parent }) {
-      const result = await workitem("create", "--project", PROJECT, "--type", type, "--summary", summary, ...(parent ? ["--parent", parent] : []), "--json");
+    async create({ type, summary, description, parent }) {
+      const result = await workitem("create", "--project", PROJECT, "--type", type, "--summary", summary,
+        ...(description ? ["--description", description] : []), ...(parent ? ["--parent", parent] : []), "--json");
       const key = parseJson(result)?.key;
       if (!key) throw new Error("acli did not return the new issue's key.");
       return key;

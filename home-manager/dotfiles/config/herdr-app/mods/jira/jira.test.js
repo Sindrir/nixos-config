@@ -49,9 +49,12 @@ test("a move refuses a stale status and re-assigns after automation unassigns", 
 });
 
 test("count reads acli's summary line and create returns the key", async () => {
-  const { api } = fake([["--count", ok("✓ Number of work items in the search: 168\n")], ["workitem create", ok('{"id":"1","key":"TT-77"}')]]);
+  const { api, calls } = fake([["--count", ok("✓ Number of work items in the search: 168\n")], ["workitem create", ok('{"id":"1","key":"TT-77"}')]]);
   assert.equal(await api.count("project = TT"), 168);
   assert.equal(await api.create({ type: "Bug", summary: "S" }), "TT-77");
+  assert.doesNotMatch(calls.at(-1), /--description/);
+  await api.create({ type: "Bug", summary: "S", description: "Steps to reproduce" });
+  assert.match(calls.at(-1), /--summary S --description Steps to reproduce --json/);
 });
 
 test("link: acli's --out is the issue on the inward side (verified on TT-2784/2785)", async () => {

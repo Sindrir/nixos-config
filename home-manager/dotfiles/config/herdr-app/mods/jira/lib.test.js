@@ -120,6 +120,7 @@ test("--other only counts as the first argument", () => {
   assert.deepEqual(parseArgs(["--other", "comment", "TT-1", "hi"]), { other: true, command: "comment", args: ["TT-1", "hi"], flags: {} });
   assert.throws(() => parseArgs(["comment", "--other", "TT-1", "hi"]), /--other must come first/);
   assert.deepEqual(parseArgs(["create", "--type", "Bug", "--summary", "S"]), { other: false, command: "create", args: [], flags: { type: "Bug", summary: "S" } });
+  assert.deepEqual(parseArgs(["create", "--type", "Bug", "--summary", "S", "--description", "Line 1\nLine 2"]).flags.description, "Line 1\nLine 2");
   assert.throws(() => parseArgs(["create", "--type"]), /--type needs a value/);
   assert.equal(parseArgs([]).command, "help");
   assert.deepEqual(parseArgs(["comment", "TT-1", "--- update ---"]).args, ["TT-1", "--- update ---"]);

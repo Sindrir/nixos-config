@@ -52,6 +52,6 @@ One issue has one lead agent; panes it starts with `hc run` are its helpers auto
 | `tt comment KEY "text"` | comment |
 | `tt move KEY "Status"` | manual steps only (QA → Klar for produksjon, back moves) |
 | `tt link KEY blocks\|blocked-by\|relates\|duplicates OTHER` | link |
-| `tt create --type Bug --summary "…" [--parent KEY] [--relates KEY]` | new issue (sub-task type: Utviklingsoppgave) |
+| `tt create --type Bug --summary "…" --description "…" [--parent KEY] [--relates KEY]` | new issue (sub-task type: Utviklingsoppgave); always give a description: the problem or goal and what done looks like, as plain text |
 
 Exit code 2 means acli isn't logged in: tell the user to run `acli jira auth login --web`.

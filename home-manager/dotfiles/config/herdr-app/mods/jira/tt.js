@@ -10,7 +10,7 @@ const USAGE = `tt: Jira for TT, following the team's flow.
 Read:   tt mine | tt view KEY | tt search "words or JQL" | tt where KEY | tt inbox [KEY]
 Start:  tt start-work KEY | tt adopt KEY
 Write:  tt comment KEY "text" | tt move KEY "Status" | tt link KEY blocks|blocked-by|relates|duplicates OTHER
-        tt create --type Bug|Teknisk|Brukerhistorie|Utviklingsoppgave --summary "…" [--parent KEY] [--relates KEY]
+        tt create --type Bug|Teknisk|Brukerhistorie|Utviklingsoppgave --summary "…" [--description "…"] [--parent KEY] [--relates KEY]
 Someone else's issue: tt --other <write command> (the user approves it).`;
 
 const exec = (command, args) => new Promise((resolve) => execFile(command, args, { maxBuffer: 64 << 20 }, (error, stdout, stderr) =>
@@ -169,9 +169,9 @@ const commands = {
     return `${key} ${kind} ${target}.`;
   },
 
-  async create(_args, { type, summary, parent, relates }) {
-    if (!type || !summary) throw new Error('Usage: tt create --type T --summary "…" [--parent KEY] [--relates KEY]');
-    const key = await api.create({ type, summary, parent: parent && asKey(parent) });
+  async create(_args, { type, summary, description, parent, relates }) {
+    if (!type || !summary) throw new Error('Usage: tt create --type T --summary "…" [--description "…"] [--parent KEY] [--relates KEY]');
+    const key = await api.create({ type, summary, description, parent: parent && asKey(parent) });
     if (relates) await api.link(key, asKey(relates), "Relates");
     await log(key, `created${parent ? ` under ${asKey(parent)}` : ""}`);
     return `Created ${key} (unassigned).`;

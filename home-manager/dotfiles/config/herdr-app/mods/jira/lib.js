@@ -237,7 +237,7 @@ export function asKey(text) {
   return key;
 }
 
-const FLAGS = ["--type", "--summary", "--parent", "--relates"];
+const FLAGS = ["--type", "--summary", "--description", "--parent", "--relates"];
 
 // `--other` is only honoured first, so Claude's permission rule `Bash(tt --other:*)` sees it.
 export function parseArgs(argv) {
