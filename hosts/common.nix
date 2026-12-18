@@ -107,6 +107,7 @@
     earlyoom.enable = true;
     thermald.enable = true;
     fstrim.enable = true;
+    tailscale.enable = true;
     locate = {
       enable = true;
       package = pkgs.plocate;
